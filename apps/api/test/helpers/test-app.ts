@@ -20,6 +20,7 @@ export async function createTestApp() {
   return {
     app,
     db: testDb.db,
+    dbUrl: testDb.url,
     redis,
     close: async () => {
       await app.close();

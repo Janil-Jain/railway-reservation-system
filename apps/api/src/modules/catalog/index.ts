@@ -8,6 +8,7 @@ export {
   createTrain,
   resolveJourney,
   scheduleRuns,
+  type AvailabilityProvider,
   type Journey,
   type RunSeatProvisioner,
 } from './service.js';

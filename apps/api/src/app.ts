@@ -13,7 +13,7 @@ import { registerProblemHandlers } from './platform/http/problem.js';
 import { createRateLimiter } from './platform/rate-limit.js';
 import { catalogRoutes } from './modules/catalog/index.js';
 import { registerIdentity } from './modules/identity/index.js';
-import { provisionRunSeats } from './modules/inventory/index.js';
+import { availableSeats, provisionRunSeats } from './modules/inventory/index.js';
 
 export interface AppDeps {
   config: Config;
@@ -70,7 +70,10 @@ export async function buildApp({ config, db, redis }: AppDeps) {
     sessionTtlHours: config.SESSION_TTL_HOURS,
     secureCookies: config.NODE_ENV === 'production',
   });
-  await app.register(catalogRoutes({ db, provisionSeats: provisionRunSeats }), { prefix: '/v1' });
+  await app.register(
+    catalogRoutes({ db, provisionSeats: provisionRunSeats, availability: availableSeats }),
+    { prefix: '/v1' },
+  );
 
   return app;
 }

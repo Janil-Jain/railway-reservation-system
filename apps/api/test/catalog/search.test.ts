@@ -39,8 +39,8 @@ describe('search and journey resolution', () => {
       durationMinutes: 480,
       distanceKm: 500,
       classes: [
-        { travelClass: '3A', fareMinor: 5000 + 150 * 500, currency: 'INR' },
-        { travelClass: 'SL', fareMinor: 2000 + 50 * 500, currency: 'INR' },
+        { travelClass: '3A', fareMinor: 5000 + 150 * 500, currency: 'INR', available: 64 },
+        { travelClass: 'SL', fareMinor: 2000 + 50 * 500, currency: 'INR', available: 72 },
       ],
     });
   });
@@ -119,5 +119,42 @@ describe('search and journey resolution', () => {
     await expect(resolveJourney(t.db, { trainRunId: runId, ...input })).rejects.toMatchObject({
       code,
     });
+  });
+});
+
+describe('search availability', () => {
+  it('reflects holds on the searched segment only', async () => {
+    const { holdSeats } = await import('../../src/modules/inventory/index.js');
+    const { withTransaction } = await import('../../src/platform/tx.js');
+    const t = await createTestApp();
+    try {
+      const admin = await signUp(t.app, t.db, { admin: true });
+      await seedOvernightTrain(t.app, admin);
+      const [run] = await scheduleRuns(t.app, admin, '12951', '2027-01-04', '2027-01-04');
+      await withTransaction(t.db, (tx) =>
+        holdSeats(tx, {
+          trainRunId: run!.trainRunId,
+          travelClass: 'SL',
+          fromStopSeq: 1,
+          toStopSeq: 2, // AAA → BBB only
+          bookingId: crypto.randomUUID(),
+          passengers: [{ passengerId: crypto.randomUUID() }, { passengerId: crypto.randomUUID() }],
+          holdTtlSeconds: 600,
+        }),
+      );
+      const get = async (from: string, to: string, date: string) =>
+        (
+          await t.app.inject({
+            method: 'GET',
+            url: `/v1/search?from=${from}&to=${to}&date=${date}`,
+          })
+        )
+          .json<SearchResponse>()
+          .results[0]!.classes.find((c) => c.travelClass === 'SL')!.available;
+      expect(await get('AAA', 'CCC', '2027-01-04')).toBe(70);
+      expect(await get('BBB', 'CCC', '2027-01-05')).toBe(72);
+    } finally {
+      await t.close();
+    }
   });
 });

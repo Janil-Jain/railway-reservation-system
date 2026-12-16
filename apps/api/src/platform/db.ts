@@ -24,6 +24,8 @@ pg.types.setTypeParser(pg.types.builtins.DATE, (v) => v);
 
 export interface CreateDbOptions {
   maxConnections?: number;
+  /** Called when an IDLE pooled connection fails (DB restart, failover, admin kill). */
+  onIdleConnectionError?: (err: Error) => void;
 }
 
 export function createDb(connectionString: string, options: CreateDbOptions = {}): Db {
@@ -34,6 +36,15 @@ export function createDb(connectionString: string, options: CreateDbOptions = {}
     options:
       '-c statement_timeout=5000 -c lock_timeout=3000 -c idle_in_transaction_session_timeout=10000',
   });
+  // Without a listener, an idle connection dying (e.g. Postgres restart) emits an unhandled
+  // 'error' event and crashes the process. The pool discards the broken client by itself.
+  pool.on(
+    'error',
+    options.onIdleConnectionError ??
+      ((err) => {
+        console.error('idle Postgres connection failed', err);
+      }),
+  );
   return new Kysely<Database>({
     dialect: new PostgresDialect({ pool }),
     plugins: [new CamelCasePlugin()],

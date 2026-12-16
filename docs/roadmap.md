@@ -62,16 +62,26 @@ harness, architecture docs, invariants, schema draft, CLAUDE.md + Claude Code co
 - **Tests:** 22 domain unit tests; 17 integration tests incl. concurrent scheduling (no duplicate
   runs/seats), after-midnight boarding dates, direction, booking window, journey resolution.
 
-## 🔜 M4 — Inventory (concurrency core)
+## ✅ M4 — Inventory (concurrency core)
 
-- `seat_allocations` migration with the exclusion constraint (`run_seats` shipped in M3).
-- `holdSeats(tx, …)`, `confirmAllocations(tx, …)`, `releaseAllocations(tx, …)`,
-  `availability(…)`. Advisory lock + lazy expiry as in booking-invariants.md §4.
-- Seat-selection strategy (berth preference, keep group in one coach) as a pure function.
-- **Exit tests (mandatory):** the last-K-seats race; segment overlap matrix; constraint backstop;
-  lazy release of expired holds; lock-timeout behaviour.
+- `seat_allocations` with the `seat_allocations_no_overlap` exclusion constraint (FKs to bookings
+  arrive with the booking migration in M5).
+- `holdSeats(tx, …)`: advisory lock per (run, class) → id-ordered lazy release of expired holds →
+  free-seat query → pure `selectSeats` (one coach, tightest seat window, berth preferences) →
+  insert; `23P01` mapped to `SeatsUnavailable` (409, with `available`). All or nothing.
+- `confirmAllocations` (all-or-nothing, idempotent, decided by allocation state not the clock),
+  `releaseAllocations` (per passenger, seats sellable immediately), `availableSeats` (one query
+  for many runs/segments; expired holds count as free).
+- Search results now include live `available` per class through an injected
+  `AvailabilityProvider` port.
+- Pool `error` handler: an idle connection dying no longer crashes the process.
+- **Tests (17 inventory + 7 selection):** last-K race (40 vs 5 seats), group holds never partial,
+  segment matrix, availability per segment, constraint backstop (direct insert and a
+  lock-bypassing concurrent writer), lazy expiry, confirm all-or-nothing / after release / past
+  expiry, confirm-vs-lazy-release race, multi-passenger release-vs-confirm consistency, release,
+  fail-fast lock timeout. Every critical line was mutation-tested.
 
-## ⬜ M5 — Booking
+## 🔜 M5 — Booking
 
 - `bookings`, `booking_passengers`, `booking_events` migrations.
 - `POST /v1/bookings` (idempotent): resolve journey → hold → booking `HELD` with PNR → outbox.

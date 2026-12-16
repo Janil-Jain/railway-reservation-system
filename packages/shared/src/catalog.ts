@@ -109,6 +109,8 @@ export const ClassFare = z.object({
   travelClass: TravelClass,
   fareMinor: z.number().int(),
   currency: z.literal('INR'),
+  /** Free seats for this segment when searched. Indicative: the hold is authoritative. */
+  available: z.number().int().min(0),
 });
 
 export const SearchResult = z.object({

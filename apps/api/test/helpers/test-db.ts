@@ -18,7 +18,8 @@ export async function createTestDb(options: { maxConnections?: number } = {}): P
   const name = `test_${randomBytes(6).toString('hex')}`;
   await admin(`CREATE DATABASE ${name} TEMPLATE ${inject('templateDatabase')}`);
   const url = withDatabase(baseTestUrl(), name);
-  const db = createDb(url, options);
+  // Dropping the database terminates pooled connections; that is expected here.
+  const db = createDb(url, { ...options, onIdleConnectionError: () => {} });
   return {
     db,
     url,

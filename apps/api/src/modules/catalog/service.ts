@@ -32,6 +32,12 @@ export type RunSeatProvisioner = (
   coaches: readonly CoachInput[],
 ) => Promise<void>;
 
+/** Port implemented by inventory: free seats per class for each run's searched segment. */
+export type AvailabilityProvider = (
+  db: Db,
+  queries: readonly { trainRunId: number; fromStopSeq: number; toStopSeq: number }[],
+) => Promise<Map<number, Partial<Record<TravelClass, number>>>>;
+
 export function createStation(tx: Tx, input: CreateStationRequest): Promise<Station> {
   return repo.insertStation(tx, input);
 }
@@ -77,9 +83,23 @@ export async function scheduleRuns(
 
 const CLASS_ORDER = TravelClass.options;
 
-export async function search(db: Db, q: SearchQuery): Promise<SearchResult[]> {
+export async function search(
+  db: Db,
+  q: SearchQuery,
+  availability: AvailabilityProvider,
+): Promise<SearchResult[]> {
   const rows = await repo.searchRuns(db, q);
-  const rules = await repo.fareRulesFor(db, [...new Set(rows.map((r) => r.trainId))]);
+  const [rules, free] = await Promise.all([
+    repo.fareRulesFor(db, [...new Set(rows.map((r) => r.trainId))]),
+    availability(
+      db,
+      rows.map((r) => ({
+        trainRunId: r.trainRunId,
+        fromStopSeq: r.fromStopSeq,
+        toStopSeq: r.toStopSeq,
+      })),
+    ),
+  ]);
 
   return rows.map((r) => ({
     trainRunId: r.trainRunId,
@@ -107,6 +127,7 @@ export async function search(db: Db, q: SearchQuery): Promise<SearchResult[]> {
         travelClass: f.travelClass,
         fareMinor: fareMinor(f, r.distanceKm),
         currency: 'INR' as const,
+        available: free.get(r.trainRunId)?.[f.travelClass] ?? 0,
       })),
   }));
 }

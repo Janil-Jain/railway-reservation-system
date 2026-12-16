@@ -61,7 +61,8 @@ refunds are separate rows.
 1. `SELECT pg_advisory_xact_lock(hashtextextended('alloc:' || run_id || ':' || class, 0))`.
    This serializes allocators for one (run, class) and avoids herd conflicts on the last seats.
    Other runs and classes proceed in parallel. The lock is released automatically at COMMIT/ROLLBACK.
-2. Lazily release expired holds for that run/class:
+2. Lazily release expired holds for that run/class (lock them `ORDER BY id` first, then update,
+   re-checking `status = 'HELD'`, so this never deadlocks with a confirm of the same booking):
    `UPDATE seat_allocations SET status='RELEASED', released_reason='HOLD_EXPIRED' WHERE … status='HELD' AND expires_at <= now()`.
 3. Pick `n` free seats: run seats of the class with `NOT EXISTS` an active allocation overlapping the
    segment, ordered by berth preference and then adjacency (same coach first).
@@ -121,7 +122,8 @@ piling up.
    → mark `SUCCEEDED` → then:
    - booking `HELD` and its allocations still `HELD` → `inventory.confirm(tx)` → booking
      `CONFIRMED` → outbox `BookingConfirmed`.
-   - otherwise (**late payment**: expired or abandoned) → try `inventory.holdSeats` for the same
+   - otherwise (**late payment**: expired or abandoned) → **in a new transaction that takes the
+     (run, class) advisory lock before re-locking the booking** (lock order), try `inventory.holdSeats` for the same
      journey and confirm immediately. If no seats are free, insert a full `refunds(PENDING)` row
      with reason `LATE_PAYMENT_NO_INVENTORY` → outbox `RefundRequested`. (I4)
 6. Amount or currency mismatch → do not confirm; flag the intent for manual review and alert.

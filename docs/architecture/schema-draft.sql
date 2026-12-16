@@ -110,22 +110,22 @@ CREATE INDEX run_seats_run_class_idx ON run_seats (train_run_id, travel_class);
 
 CREATE TABLE seat_allocations (
   id               bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
-  train_run_id     bigint NOT NULL REFERENCES train_runs (id),   -- denormalized for per-run scans
+  train_run_id     bigint NOT NULL REFERENCES train_runs (id),  -- denormalized for per-run scans
   run_seat_id      bigint NOT NULL REFERENCES run_seats (id),
-  travel_class     text NOT NULL,                                -- denormalized for lazy-release scans
+  travel_class     text NOT NULL,                                -- denormalized for lazy release
   segment          int4range NOT NULL,                           -- [from_stop_seq, to_stop_seq)
-  booking_id       uuid NOT NULL,                                -- FK added by booking migration
-  passenger_id     uuid NOT NULL,
+  booking_id       uuid NOT NULL,     -- FK to bookings added by the booking migration (M5)
+  passenger_id     uuid NOT NULL,     -- FK to booking_passengers added by the booking migration
   status           text NOT NULL CHECK (status IN ('HELD', 'CONFIRMED', 'RELEASED')),
-  expires_at       timestamptz,                                  -- required while HELD
+  expires_at       timestamptz,
   released_reason  text CHECK (released_reason IN
                      ('HOLD_EXPIRED', 'ABANDONED', 'CANCELLED', 'RUN_CANCELLED', 'REALLOCATED')),
   created_at       timestamptz NOT NULL DEFAULT now(),
   updated_at       timestamptz NOT NULL DEFAULT now(),
-  CHECK (NOT isempty(segment) AND lower(segment) >= 1),
+  CHECK (NOT isempty(segment) AND lower(segment) >= 1 AND NOT lower_inf(segment) AND NOT upper_inf(segment)),
   CHECK (status <> 'HELD' OR expires_at IS NOT NULL),
   CHECK ((status = 'RELEASED') = (released_reason IS NOT NULL)),
-  -- I1: no two active allocations of one seat overlap in segment.
+  -- Invariant I1: a seat is never held/sold twice for overlapping segments of one run.
   CONSTRAINT seat_allocations_no_overlap
     EXCLUDE USING gist (run_seat_id WITH =, segment WITH &&) WHERE (status IN ('HELD', 'CONFIRMED'))
 );

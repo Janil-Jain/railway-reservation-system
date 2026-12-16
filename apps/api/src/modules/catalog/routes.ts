@@ -19,6 +19,7 @@ import { listStations } from './repository.js';
 export interface CatalogDeps {
   db: Db;
   provisionSeats: service.RunSeatProvisioner;
+  availability: service.AvailabilityProvider;
 }
 
 export function catalogRoutes(deps: CatalogDeps) {
@@ -31,7 +32,7 @@ export function catalogRoutes(deps: CatalogDeps) {
       '/search',
       { schema: { querystring: SearchQuery, response: { 200: SearchResponse } } },
       async (req) => ({
-        results: await service.search(db, req.query),
+        results: await service.search(db, req.query, deps.availability),
       }),
     );
 
