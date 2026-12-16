@@ -1,0 +1,4 @@
+pnpm-lock.yaml
+dist
+coverage
+.dev-data

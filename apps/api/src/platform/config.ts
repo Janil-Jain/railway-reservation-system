@@ -1,0 +1,22 @@
+import { z } from 'zod';
+
+const ConfigSchema = z.object({
+  NODE_ENV: z.enum(['development', 'test', 'production']).default('development'),
+  LOG_LEVEL: z.enum(['fatal', 'error', 'warn', 'info', 'debug', 'trace', 'silent']).default('info'),
+  API_PORT: z.coerce.number().int().positive().default(3000),
+  DATABASE_URL: z.url(),
+  REDIS_URL: z.url(),
+  SEAT_HOLD_TTL_SECONDS: z.coerce.number().int().min(60).max(3600).default(600),
+  PAYMENT_RECONCILE_AFTER_SECONDS: z.coerce.number().int().min(30).default(300),
+});
+
+export type Config = z.infer<typeof ConfigSchema>;
+
+/** Parses configuration once at startup. Fails fast on invalid or missing values. */
+export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
+  const parsed = ConfigSchema.safeParse(env);
+  if (!parsed.success) {
+    throw new Error(`Invalid configuration:\n${z.prettifyError(parsed.error)}`);
+  }
+  return parsed.data;
+}
