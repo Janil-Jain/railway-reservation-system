@@ -81,7 +81,9 @@ identity ◄──────────── booking ──────► i
 2. A module reads and writes **only its own tables**. Cross-module data goes through the owner's
    public functions. Foreign keys across modules are allowed; queries across them are not.
 3. `platform/` never imports from `modules/`.
-4. No dependency cycles between modules. Reverse-direction notification (e.g. payments → booking
+4. No dependency cycles between modules. Where a module must trigger another that depends on it
+   (catalog scheduling runs → inventory creating seats), it declares a **port** (a function type,
+   e.g. `RunSeatProvisioner`) and `app.ts` injects the implementation. Reverse-direction notification (e.g. payments → booking
    "payment succeeded") goes through **outbox events**, or through a callback port that the
    composition root injects.
 5. Cross-module operations that must be atomic pass a transaction handle (`Tx`) explicitly. The

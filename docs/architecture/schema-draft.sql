@@ -31,79 +31,88 @@ CREATE INDEX user_sessions_expires_idx ON user_sessions (expires_at);
 -- ───────────────────────────── catalog ──────────────────────────────
 CREATE TABLE stations (
   id        bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
-  code      text NOT NULL UNIQUE CHECK (code ~ '^[A-Z]{2,5}$'),
+  code      text NOT NULL CHECK (code ~ '^[A-Z]{2,5}$'),
   name      text NOT NULL,
-  timezone  text NOT NULL DEFAULT 'Asia/Kolkata'
+  timezone  text NOT NULL DEFAULT 'Asia/Kolkata',
+  CONSTRAINT stations_code_key UNIQUE (code)
 );
 
 CREATE TABLE trains (
-  id      bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
-  number  text NOT NULL UNIQUE CHECK (number ~ '^[0-9]{5}$'),
-  name    text NOT NULL,
-  -- ISO weekdays (1=Mon..7=Sun) on which the train departs its origin.
-  runs_on smallint[] NOT NULL CHECK (runs_on <@ ARRAY[1,2,3,4,5,6,7]::smallint[])
+  id              bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+  number          text NOT NULL CHECK (number ~ '^[0-9]{5}$'),
+  name            text NOT NULL,
+  departure_time  time NOT NULL,      -- local time at the origin station
+  runs_on         smallint[] NOT NULL CHECK (
+                    cardinality(runs_on) BETWEEN 1 AND 7 AND runs_on <@ ARRAY[1,2,3,4,5,6,7]::smallint[]),
+  CONSTRAINT trains_number_key UNIQUE (number)
 );
 
 CREATE TABLE train_stops (
-  train_id          bigint NOT NULL REFERENCES trains (id),
-  stop_seq          smallint NOT NULL CHECK (stop_seq >= 1),
-  station_id        bigint NOT NULL REFERENCES stations (id),
-  arrival_offset    interval,                 -- from origin departure; NULL at origin
-  departure_offset  interval,                 -- NULL at destination
-  distance_km       integer NOT NULL CHECK (distance_km >= 0),
+  train_id              bigint NOT NULL REFERENCES trains (id),
+  stop_seq              smallint NOT NULL CHECK (stop_seq >= 1),
+  station_id            bigint NOT NULL REFERENCES stations (id),
+  arrival_offset_min    integer CHECK (arrival_offset_min >= 0),    -- NULL at origin
+  departure_offset_min  integer CHECK (departure_offset_min >= 0),  -- NULL at destination
+  distance_km           integer NOT NULL CHECK (distance_km >= 0),
   PRIMARY KEY (train_id, stop_seq),
-  UNIQUE (train_id, station_id)
+  UNIQUE (train_id, station_id),
+  CHECK (arrival_offset_min IS NOT NULL OR departure_offset_min IS NOT NULL),
+  CHECK (departure_offset_min IS NULL OR arrival_offset_min IS NULL
+         OR departure_offset_min >= arrival_offset_min)
 );
+CREATE INDEX train_stops_station_idx ON train_stops (station_id);
 
--- Travel classes are a closed set; extending it is a deliberate migration.
 CREATE TABLE coach_layouts (
-  id          bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
-  train_id    bigint NOT NULL REFERENCES trains (id),
-  coach_code  text NOT NULL,                  -- e.g. 'B1', 'S4'
-  class       text NOT NULL CHECK (class IN ('1A', '2A', '3A', 'SL', 'CC', '2S')),
-  berths      jsonb NOT NULL,                 -- [{ "number": 1, "type": "LOWER" }, ...]
+  id            bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+  train_id      bigint NOT NULL REFERENCES trains (id),
+  coach_code    text NOT NULL,
+  travel_class  text NOT NULL CHECK (travel_class IN ('1A', '2A', '3A', 'SL', 'CC', '2S')),
+  berths        jsonb NOT NULL CHECK (jsonb_typeof(berths) = 'array' AND jsonb_array_length(berths) > 0),
   UNIQUE (train_id, coach_code)
 );
 
 CREATE TABLE fare_rules (
-  train_id          bigint NOT NULL REFERENCES trains (id),
-  class             text NOT NULL,
-  base_minor        bigint NOT NULL CHECK (base_minor >= 0),
-  per_km_minor      bigint NOT NULL CHECK (per_km_minor >= 0),
-  currency          char(3) NOT NULL DEFAULT 'INR',
-  PRIMARY KEY (train_id, class)
+  train_id      bigint NOT NULL REFERENCES trains (id),
+  travel_class  text NOT NULL,
+  base_minor    bigint NOT NULL CHECK (base_minor >= 0),
+  per_km_minor  bigint NOT NULL CHECK (per_km_minor >= 0),
+  currency      char(3) NOT NULL DEFAULT 'INR',
+  PRIMARY KEY (train_id, travel_class)
 );
 
 CREATE TABLE train_runs (
-  id            bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
-  train_id      bigint NOT NULL REFERENCES trains (id),
-  service_date  date NOT NULL,                -- origin departure date, origin station's timezone
-  departs_at    timestamptz NOT NULL,         -- origin departure instant (for cutoffs, policies)
-  status        text NOT NULL DEFAULT 'SCHEDULED' CHECK (status IN ('SCHEDULED', 'CANCELLED')),
-  booking_opens_at timestamptz NOT NULL,
-  UNIQUE (train_id, service_date)
+  id                bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+  train_id          bigint NOT NULL REFERENCES trains (id),
+  service_date      date NOT NULL,            -- origin departure date, origin station's time zone
+  departs_at        timestamptz NOT NULL,     -- origin departure instant
+  booking_opens_at  timestamptz NOT NULL,
+  status            text NOT NULL DEFAULT 'SCHEDULED' CHECK (status IN ('SCHEDULED', 'CANCELLED')),
+  created_at        timestamptz NOT NULL DEFAULT now(),
+  CONSTRAINT train_runs_train_date_key UNIQUE (train_id, service_date),
+  CHECK (booking_opens_at < departs_at)
 );
+CREATE INDEX train_runs_service_date_idx ON train_runs (service_date);
 
 -- ──────────────────────────── inventory ─────────────────────────────
--- Seats are materialized per run from coach_layouts when the run is created, so later layout
--- edits never change the inventory of runs already on sale.
+-- Owned by the inventory module. Seats are materialized per run from coach_layouts, so later
+-- layout edits never change the inventory of runs already on sale.
 CREATE TABLE run_seats (
   id            bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
   train_run_id  bigint NOT NULL REFERENCES train_runs (id),
   coach_code    text NOT NULL,
-  seat_number   smallint NOT NULL,
-  class         text NOT NULL,
+  seat_number   smallint NOT NULL CHECK (seat_number >= 1),
+  travel_class  text NOT NULL CHECK (travel_class IN ('1A', '2A', '3A', 'SL', 'CC', '2S')),
   berth_type    text NOT NULL CHECK (berth_type IN
-                  ('LOWER', 'MIDDLE', 'UPPER', 'SIDE_LOWER', 'SIDE_UPPER', 'WINDOW', 'AISLE', 'MIDDLE_SEAT')),
+                  ('LOWER', 'MIDDLE', 'UPPER', 'SIDE_LOWER', 'SIDE_UPPER', 'WINDOW', 'MIDDLE_SEAT', 'AISLE')),
   UNIQUE (train_run_id, coach_code, seat_number)
 );
-CREATE INDEX run_seats_run_class_idx ON run_seats (train_run_id, class);
+CREATE INDEX run_seats_run_class_idx ON run_seats (train_run_id, travel_class);
 
 CREATE TABLE seat_allocations (
   id               bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
   train_run_id     bigint NOT NULL REFERENCES train_runs (id),   -- denormalized for per-run scans
   run_seat_id      bigint NOT NULL REFERENCES run_seats (id),
-  class            text NOT NULL,                                -- denormalized for lazy-release scans
+  travel_class     text NOT NULL,                                -- denormalized for lazy-release scans
   segment          int4range NOT NULL,                           -- [from_stop_seq, to_stop_seq)
   booking_id       uuid NOT NULL,                                -- FK added by booking migration
   passenger_id     uuid NOT NULL,
@@ -121,7 +130,7 @@ CREATE TABLE seat_allocations (
     EXCLUDE USING gist (run_seat_id WITH =, segment WITH &&) WHERE (status IN ('HELD', 'CONFIRMED'))
 );
 CREATE INDEX seat_allocations_active_idx
-  ON seat_allocations (train_run_id, class) WHERE status IN ('HELD', 'CONFIRMED');
+  ON seat_allocations (train_run_id, travel_class) WHERE status IN ('HELD', 'CONFIRMED');
 CREATE INDEX seat_allocations_booking_idx ON seat_allocations (booking_id);
 
 -- ───────────────────────────── booking ──────────────────────────────
@@ -130,7 +139,7 @@ CREATE TABLE bookings (
   pnr                char(10) NOT NULL UNIQUE CHECK (pnr ~ '^[0-9]{10}$'),
   user_id            uuid NOT NULL REFERENCES users (id),
   train_run_id       bigint NOT NULL REFERENCES train_runs (id),
-  class              text NOT NULL,
+  travel_class       text NOT NULL,
   from_stop_seq      smallint NOT NULL,
   to_stop_seq        smallint NOT NULL,
   status             text NOT NULL CHECK (status IN

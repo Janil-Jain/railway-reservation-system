@@ -19,6 +19,8 @@ export type DbOrTx = Kysely<Database>;
 // Return BIGINT (int8) as JS number. Safe because ids and money stay far below 2^53;
 // money() in @railway/shared rejects anything that is not a safe integer.
 pg.types.setTypeParser(pg.types.builtins.INT8, (v) => Number(v));
+// Keep DATE as the 'YYYY-MM-DD' string: converting to a JS Date would shift it by the process time zone.
+pg.types.setTypeParser(pg.types.builtins.DATE, (v) => v);
 
 export interface CreateDbOptions {
   maxConnections?: number;

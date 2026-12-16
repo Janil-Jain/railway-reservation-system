@@ -18,6 +18,7 @@ else in this repo.
 ```bash
 pnpm services:up        # start local Postgres 16 + Redis 7 (no Docker); services:status / services:down
 pnpm db:migrate         # apply migrations to DATABASE_URL (apps/api/.env)
+pnpm db:seed            # idempotent demo catalog: 8 stations, 2 trains, 60 days of runs
 pnpm --filter @railway/api dev          # API on :3000 (reads apps/api/.env)
 pnpm --filter @railway/api dev:worker   # worker: outbox relay, event handlers, periodic tasks
 pnpm --filter @railway/web dev          # web on :5173, proxies /api → :3000
@@ -54,6 +55,8 @@ Integration tests need the services running. A migrated template DB is built onc
 - jsonb parameters: always `jsonb(value)` from `platform/db.ts`.
 - Auth: guard routes with `preHandler: requireUser` / `requireAdmin` and read `currentUser(req)`
   (from `modules/identity/index.ts`). Rate limits: `createRateLimiter` (`platform/rate-limit.ts`).
+- Test fixtures: `test/helpers/auth.ts` (`signUp`, admin option) and
+  `test/helpers/catalog-fixtures.ts` (`seedOvernightTrain`, `scheduleRuns`).
 - Module tables: declare them in the module's `schema.ts` via `declare module '../../platform/db.js'`.
 
 ## Hard rules

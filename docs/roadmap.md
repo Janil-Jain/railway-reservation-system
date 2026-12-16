@@ -45,18 +45,26 @@ harness, architecture docs, invariants, schema draft, CLAUDE.md + Claude Code co
 - **Tests (13):** register/login/logout/me, case-insensitive duplicate email, validation, identical
   401s, hashed-token storage, expiry, revocation, admin guard, rate limit + no cross-client lockout.
 
-## 🔜 M3 — Catalog and search
+## ✅ M3 — Catalog and search
 
-- Stations, trains, stops, coach layouts, fare rules, train runs (admin endpoints + seed script).
-- Run generation for a date range from `runs_on`; `run_seats` materialization (via inventory's
-  public API).
-- `GET /v1/search?from=&to=&date=` returns runs serving both stations in order, with times, classes
-  and fares. Fare = pure function (unit-tested).
-- **Exit tests:** search correctness across multi-day trains and timezones; fare calculation.
+- Catalog tables (stations, trains, minute-offset stops, coach layouts, fare rules, train runs)
+  and inventory's `run_seats`, in one migration.
+- Admin (idempotent, `requireAdmin`): `POST /v1/admin/stations`, `POST /v1/admin/trains` (whole
+  definition, atomic; all cross-field issues reported at once), `POST /v1/admin/trains/:number/runs`.
+- Run scheduling: operating weekdays only; departure = origin's local date and time in its time zone;
+  booking opens 120 days before; `ON CONFLICT DO NOTHING` makes repeats/concurrency safe.
+- Seats materialized per run inside the scheduling transaction through an injected
+  `RunSeatProvisioner` port (catalog never imports inventory); a single set-based INSERT.
+- `GET /v1/search?from&to&date` (date = boarding station's local date), `GET /v1/stations?q`;
+  `resolveJourney()` for booking (segment, boarding time, fare, bookable).
+- Pure domain: `validateTrainDefinition`, `serviceDates`, `fareMinor`; shared `standardBerths`.
+- `pnpm db:seed`: idempotent demo catalog (2 trains, 8 stations, 60 days of runs).
+- **Tests:** 22 domain unit tests; 17 integration tests incl. concurrent scheduling (no duplicate
+  runs/seats), after-midnight boarding dates, direction, booking window, journey resolution.
 
-## ⬜ M4 — Inventory (concurrency core)
+## 🔜 M4 — Inventory (concurrency core)
 
-- `run_seats`, `seat_allocations` migrations with the exclusion constraint.
+- `seat_allocations` migration with the exclusion constraint (`run_seats` shipped in M3).
 - `holdSeats(tx, …)`, `confirmAllocations(tx, …)`, `releaseAllocations(tx, …)`,
   `availability(…)`. Advisory lock + lazy expiry as in booking-invariants.md §4.
 - Seat-selection strategy (berth preference, keep group in one coach) as a pure function.

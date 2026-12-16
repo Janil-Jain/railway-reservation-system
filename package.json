@@ -17,7 +17,8 @@
     "services:up": "bash scripts/dev-services.sh start",
     "services:down": "bash scripts/dev-services.sh stop",
     "services:status": "bash scripts/dev-services.sh status",
-    "db:migrate": "pnpm --filter @railway/api db:migrate"
+    "db:migrate": "pnpm --filter @railway/api db:migrate",
+    "db:seed": "pnpm --filter @railway/api db:seed"
   },
   "devDependencies": {
     "@eslint/js": "^10.0.1",

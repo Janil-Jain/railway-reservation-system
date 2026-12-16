@@ -13,7 +13,8 @@
     "test:watch": "vitest",
     "db:migrate": "tsx --env-file-if-exists=.env src/cli/migrate.ts",
     "events:requeue": "tsx --env-file-if-exists=.env src/cli/requeue-events.ts",
-    "user:promote-admin": "tsx --env-file-if-exists=.env src/cli/promote-admin.ts"
+    "user:promote-admin": "tsx --env-file-if-exists=.env src/cli/promote-admin.ts",
+    "db:seed": "tsx --env-file-if-exists=.env src/cli/seed.ts"
   },
   "dependencies": {
     "@fastify/cookie": "^11.1.5",
