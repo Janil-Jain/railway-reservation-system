@@ -71,6 +71,16 @@ export function catalogRoutes(deps: CatalogDeps) {
     );
 
     r.post(
+      '/admin/train-runs/:id/cancellation',
+      { schema: { params: z.object({ id: z.coerce.number().int().positive() }) }, preHandler: requireAdmin },
+      (req, reply) =>
+        sendIdempotent(db, req, reply, owner(req), async (tx) => ({
+          statusCode: 200,
+          body: await service.cancelRun(tx, req.params.id, owner(req)),
+        })),
+    );
+
+    r.post(
       '/admin/trains/:number/runs',
       {
         schema: { params: z.object({ number: TrainNumber }), body: ScheduleRunsRequest },

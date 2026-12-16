@@ -52,3 +52,15 @@ export class ClassNotOfferedError extends AppError {
     });
   }
 }
+
+export class RunNotFoundError extends NotFoundError {
+  constructor(trainRunId: number) {
+    super('Train run', { trainRunId });
+  }
+}
+
+export class RunAlreadyCancelledError extends ConflictError {
+  constructor(trainRunId: number) {
+    super('RUN_ALREADY_CANCELLED', 'This train run is already cancelled', { trainRunId });
+  }
+}

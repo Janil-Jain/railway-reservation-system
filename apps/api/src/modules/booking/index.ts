@@ -17,6 +17,16 @@ export {
 } from './payment-support.js';
 export { BookingNotFoundError } from './errors.js';
 export {
+  bookingEventHandlers,
+  bookingMetrics,
+  bookingSummary,
+  cancelBookingForRun,
+  cancelBookingsForRun,
+  runCancellationBackstop,
+  type BookingSummary,
+  type CancelledRunsLookup,
+} from './operations.js';
+export {
   expireHeldBookings,
   type BookingDeps,
   type RefundRequester,

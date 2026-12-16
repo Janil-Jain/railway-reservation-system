@@ -9,6 +9,7 @@ import {
   type Station,
 } from '@railway/shared';
 import type { Db, Tx } from '../../platform/db.js';
+import { emitEvent } from '../../platform/outbox.js';
 import { fareMinor, serviceDates } from './domain/schedule.js';
 import { validateTrainDefinition } from './domain/train-definition.js';
 import {
@@ -16,6 +17,8 @@ import {
   InvalidScheduleError,
   InvalidTrainDefinitionError,
   JourneyNotFoundError,
+  RunAlreadyCancelledError,
+  RunNotFoundError,
   TrainNotFoundError,
   UnknownStationError,
 } from './errors.js';
@@ -164,4 +167,26 @@ export async function resolveJourney(
     fareMinor: fareMinor(rule, j.distanceKm),
     bookable: j.bookable,
   };
+}
+
+/**
+ * Operator cancels a whole train run. The run stops being bookable at once (search, holds and late
+ * re-allocations all check it); its bookings are cancelled with full refunds by the booking module,
+ * driven by the TrainRunCancelled event and a DB-driven backstop.
+ */
+export async function cancelRun(tx: Tx, trainRunId: number, actor: string): Promise<{ trainRunId: number }> {
+  const result = await repo.markRunCancelled(tx, trainRunId);
+  if (result === 'MISSING') throw new RunNotFoundError(trainRunId);
+  if (result === 'ALREADY') throw new RunAlreadyCancelledError(trainRunId);
+  await emitEvent(tx, {
+    eventType: 'TrainRunCancelled',
+    aggregateType: 'train_run',
+    aggregateId: String(trainRunId),
+    payload: { trainRunId, actor },
+  });
+  return { trainRunId };
+}
+
+export function recentlyCancelledRuns(db: Db, withinDays = 30): Promise<number[]> {
+  return repo.findRecentlyCancelledRuns(db, withinDays);
 }

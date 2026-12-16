@@ -456,7 +456,7 @@ export async function executeDueRefunds(deps: PaymentsDeps, limit = 20): Promise
  */
 export async function requestBookingRefund(
   tx: Tx,
-  input: { bookingId: string; amountMinor: number; reason: 'PASSENGER_CANCELLED' },
+  input: { bookingId: string; amountMinor: number; reason: 'PASSENGER_CANCELLED' | 'RUN_CANCELLED' },
 ): Promise<void> {
   const intent = await repo.findAppliedIntent(tx, input.bookingId);
   if (!intent) throw new Error(`booking ${input.bookingId} has no applied payment to refund`);

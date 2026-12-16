@@ -237,3 +237,42 @@ export async function markPassengersCancelled(
     if (res.numUpdatedRows !== 1n) throw new Error(`passenger ${r.passengerId} was not ACTIVE`);
   }
 }
+
+/** Bookings of a run that still need action after the run was cancelled. */
+export async function findActiveBookingIdsForRun(db: DbOrTx, trainRunId: number): Promise<string[]> {
+  const rows = await db
+    .selectFrom('bookings')
+    .select('id')
+    .where('trainRunId', '=', trainRunId)
+    .where('status', 'in', ['HELD', 'CONFIRMED', 'PARTIALLY_CANCELLED'])
+    .orderBy('id')
+    .execute();
+  return rows.map((r) => r.id);
+}
+
+export function findSummary(db: DbOrTx, bookingId: string) {
+  return db
+    .selectFrom('bookings')
+    .select(['id', 'userId', 'pnr', 'status', 'trainNumber', 'fromStation', 'toStation', 'boardingAt', 'totalMinor'])
+    .where('id', '=', bookingId)
+    .executeTakeFirst();
+}
+
+export async function countsByStatus(db: DbOrTx) {
+  return db
+    .selectFrom('bookings')
+    .select(['status', sql<number>`count(*)::int`.as('n')])
+    .groupBy('status')
+    .execute();
+}
+
+/** HELD bookings more than a minute past expiry: the sweeper is behind or down. */
+export async function countOverdueHolds(db: DbOrTx): Promise<number> {
+  const row = await db
+    .selectFrom('bookings')
+    .select(sql<number>`count(*)::int`.as('n'))
+    .where('status', '=', 'HELD')
+    .where('holdExpiresAt', '<', sql<Date>`now() - interval '1 minute'`)
+    .executeTakeFirstOrThrow();
+  return row.n;
+}
