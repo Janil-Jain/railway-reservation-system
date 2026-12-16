@@ -1,3 +1,4 @@
+import cookie from '@fastify/cookie';
 import helmet from '@fastify/helmet';
 import Fastify from 'fastify';
 import {
@@ -9,6 +10,8 @@ import type { Redis } from 'ioredis';
 import type { Config } from './platform/config.js';
 import { pingDb, type Db } from './platform/db.js';
 import { registerProblemHandlers } from './platform/http/problem.js';
+import { createRateLimiter } from './platform/rate-limit.js';
+import { registerIdentity } from './modules/identity/index.js';
 
 export interface AppDeps {
   config: Config;
@@ -33,12 +36,14 @@ export async function buildApp({ config, db, redis }: AppDeps) {
         : crypto.randomUUID();
     },
     bodyLimit: 64 * 1024,
+    trustProxy: config.TRUST_PROXY,
   }).withTypeProvider<ZodTypeProvider>();
 
   app.setValidatorCompiler(validatorCompiler);
   app.setSerializerCompiler(serializerCompiler);
   registerProblemHandlers(app);
   await app.register(helmet);
+  await app.register(cookie);
   app.addHook('onSend', async (req, reply) => {
     reply.header('x-request-id', req.id);
   });
@@ -54,8 +59,15 @@ export async function buildApp({ config, db, redis }: AppDeps) {
       .send({ status: ok ? 'ok' : 'degraded', postgres, redis: redisCheck });
   });
 
-  // Modules register their routes here as they are built, e.g.:
-  // await app.register(catalogRoutes({ db }), { prefix: '/v1' });
+  // ── Modules (composition root: the only place modules are wired together) ──
+  const rateLimiter = createRateLimiter(redis, app.log);
+  // Identity first: its root-level hook resolves the session for every later route.
+  await registerIdentity(app, {
+    db,
+    rateLimiter,
+    sessionTtlHours: config.SESSION_TTL_HOURS,
+    secureCookies: config.NODE_ENV === 'production',
+  });
 
   return app;
 }

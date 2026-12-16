@@ -6,6 +6,12 @@ const ConfigSchema = z.object({
   API_PORT: z.coerce.number().int().positive().default(3000),
   DATABASE_URL: z.url(),
   REDIS_URL: z.url(),
+  // Behind a load balancer set true so req.ip is the client, not the proxy (rate limits depend on it).
+  TRUST_PROXY: z
+    .enum(['true', 'false'])
+    .default('false')
+    .transform((v) => v === 'true'),
+  SESSION_TTL_HOURS: z.coerce.number().int().min(1).max(720).default(168),
   SEAT_HOLD_TTL_SECONDS: z.coerce.number().int().min(60).max(3600).default(600),
   PAYMENT_RECONCILE_AFTER_SECONDS: z.coerce.number().int().min(30).default(300),
 });

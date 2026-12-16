@@ -29,14 +29,23 @@ harness, architecture docs, invariants, schema draft, CLAUDE.md + Claude Code co
   at-least-once, concurrent relays without duplicates; consumeOnce under concurrency; worker
   end-to-end; outbox requeue after Redis loss; error mapping incl. real lock timeout.
 
-## 🔜 M2 — Identity
+## ✅ M2 — Identity
 
-- `users`, `user_sessions`; register, login, logout, `me`. Password hashing with `@node-rs/argon2`.
-- Opaque session token in an httpOnly, Secure, SameSite=Lax cookie; hashed at rest.
-- `requireUser` / `requireAdmin` preHandlers. Login rate limit (Redis).
-- **Exit tests:** auth flows, session revocation, role checks.
+- `users`, `user_sessions` migration; `identity` module (`routes`, `service`, `repository`,
+  `credentials`, `schema`), shared zod contracts in `@railway/shared`.
+- `POST /v1/auth/register` (auto sign-in), `POST /v1/auth/login`, `POST /v1/auth/logout`,
+  `GET /v1/me`.
+- argon2id password hashing (hashing happens outside DB transactions); constant-work verify for
+  unknown emails; one error code for wrong password and unknown email.
+- 256-bit opaque session token in an httpOnly, SameSite=Lax cookie (Secure in production); only
+  its sha256 is stored; expiry by DB clock; logout revokes.
+- Root-level session hook + `requireUser` / `requireAdmin` / `currentUser` for other modules.
+- Redis fixed-window limits on failed logins: per (email, IP) and per IP; fails open on Redis outage.
+- `TRUST_PROXY`, `SESSION_TTL_HOURS` config; hourly session purge task; `user:promote-admin` command line.
+- **Tests (13):** register/login/logout/me, case-insensitive duplicate email, validation, identical
+  401s, hashed-token storage, expiry, revocation, admin guard, rate limit + no cross-client lockout.
 
-## ⬜ M3 — Catalog and search
+## 🔜 M3 — Catalog and search
 
 - Stations, trains, stops, coach layouts, fare rules, train runs (admin endpoints + seed script).
 - Run generation for a date range from `runs_on`; `run_seats` materialization (via inventory's

@@ -12,10 +12,13 @@
     "test": "vitest run",
     "test:watch": "vitest",
     "db:migrate": "tsx --env-file-if-exists=.env src/cli/migrate.ts",
-    "events:requeue": "tsx --env-file-if-exists=.env src/cli/requeue-events.ts"
+    "events:requeue": "tsx --env-file-if-exists=.env src/cli/requeue-events.ts",
+    "user:promote-admin": "tsx --env-file-if-exists=.env src/cli/promote-admin.ts"
   },
   "dependencies": {
+    "@fastify/cookie": "^11.1.5",
     "@fastify/helmet": "^13.2.1",
+    "@node-rs/argon2": "^2.2.2",
     "@railway/shared": "workspace:*",
     "bullmq": "^6.7.15",
     "fastify": "^5.12.10",

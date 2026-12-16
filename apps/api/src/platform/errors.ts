@@ -41,6 +41,18 @@ export class ConcurrencyConflictError extends AppError {
   }
 }
 
+export class UnauthenticatedError extends AppError {
+  constructor() {
+    super('UNAUTHENTICATED', 'Sign in to continue', 401);
+  }
+}
+
+export class ForbiddenError extends AppError {
+  constructor() {
+    super('FORBIDDEN', 'You do not have permission to do this', 403);
+  }
+}
+
 export class IdempotencyKeyRequiredError extends AppError {
   constructor() {
     super('IDEMPOTENCY_KEY_REQUIRED', 'An Idempotency-Key header (UUID) is required', 400);

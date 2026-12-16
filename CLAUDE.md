@@ -52,6 +52,9 @@ Integration tests need the services running. A migrated template DB is built onc
   `translatePgError(err, { constraint_name: () => new DomainError() })`.
 - New tables: add a migration to `src/migrations/` **and** to `src/migrations/index.ts`.
 - jsonb parameters: always `jsonb(value)` from `platform/db.ts`.
+- Auth: guard routes with `preHandler: requireUser` / `requireAdmin` and read `currentUser(req)`
+  (from `modules/identity/index.ts`). Rate limits: `createRateLimiter` (`platform/rate-limit.ts`).
+- Module tables: declare them in the module's `schema.ts` via `declare module '../../platform/db.js'`.
 
 ## Hard rules
 
@@ -67,8 +70,9 @@ Integration tests need the services running. A migrated template DB is built onc
 7. State changes go through the module's transition function and a conditional
    `UPDATE … WHERE status = <expected>`. Write a `booking_events` row and an outbox event in the
    same tx.
-8. Mutating endpoints require `Idempotency-Key`. Complete the key in the same transaction as the
-   effect.
+8. Business mutations (bookings, payments, cancellations, admin changes) require
+   `Idempotency-Key`; complete the key in the same transaction as the effect. Auth endpoints
+   (register/login/logout) are exempt: they are naturally idempotent or create no shared state.
 9. Money is integer minor units (`Money` from `@railway/shared`). No floats, no `numeric` strings
    in arithmetic.
 10. Don't mock Postgres in tests for anything involving transactions, locks or constraints.

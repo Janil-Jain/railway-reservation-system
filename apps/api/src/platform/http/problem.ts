@@ -69,6 +69,8 @@ export function registerProblemHandlers(app: FastifyInstance): void {
     const error = translatePgError(rawError);
     if (error instanceof AppError) {
       if (error.httpStatus >= 500) req.log.error({ err: error }, error.message);
+      const retryAfter = error.details.retryAfterSeconds;
+      if (typeof retryAfter === 'number') void reply.header('retry-after', String(retryAfter));
       return send(reply, req, {
         ...error.details,
         title: TITLES[error.httpStatus] ?? 'Error',

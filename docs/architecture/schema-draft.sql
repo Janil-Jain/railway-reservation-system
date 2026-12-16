@@ -8,23 +8,25 @@ CREATE EXTENSION IF NOT EXISTS pgcrypto;
 
 -- ───────────────────────────── identity ─────────────────────────────
 CREATE TABLE users (
-  id            uuid PRIMARY KEY DEFAULT gen_random_uuid(),
-  email         text NOT NULL,
-  password_hash text NOT NULL,
-  full_name     text NOT NULL,
-  role          text NOT NULL DEFAULT 'PASSENGER' CHECK (role IN ('PASSENGER', 'ADMIN')),
-  created_at    timestamptz NOT NULL DEFAULT now()
+  id             uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  email          text NOT NULL CHECK (email = lower(btrim(email)) AND email LIKE '%_@_%'),  -- stored normalized
+  password_hash  text NOT NULL,                                                          -- argon2id
+  full_name      text NOT NULL CHECK (length(btrim(full_name)) BETWEEN 1 AND 100),
+  role           text NOT NULL DEFAULT 'PASSENGER' CHECK (role IN ('PASSENGER', 'ADMIN')),
+  created_at     timestamptz NOT NULL DEFAULT now(),
+  CONSTRAINT users_email_key UNIQUE (email)
 );
-CREATE UNIQUE INDEX users_email_uq ON users (lower(email));
 
 CREATE TABLE user_sessions (
   id          uuid PRIMARY KEY DEFAULT gen_random_uuid(),
-  user_id     uuid NOT NULL REFERENCES users (id),
-  token_hash  bytea NOT NULL UNIQUE,          -- sha256 of the opaque cookie token; raw token never stored
+  user_id     uuid NOT NULL REFERENCES users (id) ON DELETE CASCADE,
+  token_hash  bytea NOT NULL UNIQUE CHECK (length(token_hash) = 32),  -- sha256 of the cookie token
   expires_at  timestamptz NOT NULL,
   revoked_at  timestamptz,
   created_at  timestamptz NOT NULL DEFAULT now()
 );
+CREATE INDEX user_sessions_user_idx ON user_sessions (user_id);
+CREATE INDEX user_sessions_expires_idx ON user_sessions (expires_at);
 
 -- ───────────────────────────── catalog ──────────────────────────────
 CREATE TABLE stations (
