@@ -1,9 +1,14 @@
 import { randomUUID } from 'node:crypto';
-import type { PaymentResponse } from '@railway/shared';
+import type { CreateBookingRequest, PaymentResponse } from '@railway/shared';
 import { sql } from 'kysely';
-import type { PaymentsDeps, SignedWebhook } from '../../src/modules/payments/index.js';
+import {
+  processWebhookInbox,
+  type PaymentsDeps,
+  type SignedWebhook,
+} from '../../src/modules/payments/index.js';
 import type { Db } from '../../src/platform/db.js';
 import type { TestUser } from './auth.js';
+import { createHeldBooking } from './booking-fixtures.js';
 import type { createTestApp } from './test-app.js';
 
 type T = Awaited<ReturnType<typeof createTestApp>>;
@@ -57,4 +62,13 @@ export function expireHold(db: Db, bookingId: string) {
                         WHERE id = ${bookingId} RETURNING id)
              UPDATE seat_allocations SET expires_at = now() - interval '1 second'
              WHERE booking_id IN (SELECT id FROM b) AND status = 'HELD'`.execute(db);
+}
+
+/** Books, pays and settles through the real flow; returns the CONFIRMED booking id and payment. */
+export async function confirmedBooking(t: T, user: TestUser, body: CreateBookingRequest) {
+  const booking = await createHeldBooking(t.app, user, body);
+  const payment = await startPayment(t, user, booking.id);
+  await deliver(t, await t.provider.completePayment(payment.id, 'SUCCEEDED'));
+  await processWebhookInbox(paymentsDeps(t));
+  return { booking, payment };
 }

@@ -174,15 +174,24 @@ Outbound idempotency: every provider call carries a stable key derived from our 
 
 ## 8. Cancellation and refunds
 
-- Per-passenger cancellation of a `CONFIRMED` booking (idempotent). One tx: lock booking → lock the
-  passengers' allocations → passengers `CANCELLED`, allocations `RELEASED` (the seats are immediately
-  sellable) → refund amount from `domain/cancellation-policy.ts`, a **pure function** of fare, class
-  and time-to-departure (fully unit-tested) → lock intent → check I5 → insert `refunds(PENDING)` →
-  booking `PARTIALLY_CANCELLED`/`CANCELLED` → outbox `RefundRequested`.
-- Refund executor (worker) calls the provider with `refunds.id` as the idempotency key. Retries with
-  backoff. After N failures it marks `FAILED` and alerts; the row stays visible to operators.
-- Cancellation after departure is rejected. Run-level cancellation by an operator (full refunds for
-  everyone) is a separate admin flow (milestone M9).
+`POST /v1/bookings/:id/cancellations` (idempotent; owner only; `CONFIRMED` or `PARTIALLY_CANCELLED`).
+One transaction, lock order booking → allocations → payment intent → refunds:
+
+1. Lock the booking; reject if the train has left the boarding station (DB clock vs the booking's
+   `boarding_at` snapshot), if a passenger is unknown (400) or already cancelled (409).
+2. Per passenger, `domain/cancellation-policy.ts` (pure, table-tested) computes the refund:
+   ≥ 48 h flat per-class charge; ≥ 12 h 25 %; ≥ 4 h 50 % (never below the flat charge); < 4 h no
+   refund. Deductions round up; refund + deduction = fare, always integer.
+3. Release the passengers' allocations (`CANCELLED`): the seats are sellable immediately.
+4. Mark passengers `CANCELLED` with their `refund_minor` (CHECK: set iff cancelled).
+5. `CANCEL_SOME` → `PARTIALLY_CANCELLED` or `CANCEL_REST` → `CANCELLED` via `applyCommand`
+   (audit row + outbox event carrying the passenger ids and refund).
+6. If the total refund is positive, request it through the injected `RefundRequester` port
+   (payments' `requestBookingRefund` → `createRefund`, which locks the intent and enforces I5).
+
+Concurrent cancellations serialize on the booking lock. The refund executor (§6.8) pays it out;
+the booking view lists refunds and their status. Run-level cancellation by an operator (full
+refunds for everyone) is a separate admin flow (M9).
 
 ## 9. Failure recovery matrix
 

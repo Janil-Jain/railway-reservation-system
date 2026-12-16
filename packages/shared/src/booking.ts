@@ -45,9 +45,25 @@ export const PassengerView = z.object({
   gender: Gender,
   status: z.enum(['ACTIVE', 'CANCELLED']),
   fareMinor: z.number().int(),
+  /** Set once cancelled: what this passenger's cancellation refunds. */
+  refundMinor: z.number().int().nullable(),
   /** Null once the passenger no longer occupies a seat (expired, abandoned, cancelled). */
   seat: SeatView.nullable(),
 });
+
+export const RefundView = z.object({
+  id: z.uuid(),
+  amountMinor: z.number().int(),
+  reason: z.enum([
+    'PASSENGER_CANCELLED',
+    'LATE_PAYMENT_NO_INVENTORY',
+    'DUPLICATE_PAYMENT',
+    'RUN_CANCELLED',
+    'MANUAL',
+  ]),
+  status: z.enum(['PENDING', 'SUCCEEDED', 'FAILED']),
+});
+export type RefundView = z.infer<typeof RefundView>;
 
 export const BookingView = z.object({
   id: z.uuid(),
@@ -66,6 +82,7 @@ export const BookingView = z.object({
   version: z.number().int(),
   createdAt: z.iso.datetime(),
   passengers: z.array(PassengerView),
+  refunds: z.array(RefundView),
 });
 export type BookingView = z.infer<typeof BookingView>;
 
@@ -76,3 +93,18 @@ export const BookingListResponse = z.object({ bookings: z.array(BookingView) });
 export type BookingListResponse = z.infer<typeof BookingListResponse>;
 
 export const Pnr = z.string().regex(/^[0-9]{10}$/, 'PNR is 10 digits');
+
+export const CancelPassengersRequest = z.object({
+  passengerIds: z.array(z.uuid()).min(1).max(MAX_PASSENGERS_PER_BOOKING),
+});
+export type CancelPassengersRequest = z.infer<typeof CancelPassengersRequest>;
+
+export const CancellationResponse = z.object({
+  booking: BookingView,
+  cancellation: z.object({
+    passengerIds: z.array(z.uuid()),
+    refundMinor: z.number().int(),
+    deductionMinor: z.number().int(),
+  }),
+});
+export type CancellationResponse = z.infer<typeof CancellationResponse>;

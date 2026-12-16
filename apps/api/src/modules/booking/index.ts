@@ -16,7 +16,12 @@ export {
   type ReallocationResult,
 } from './payment-support.js';
 export { BookingNotFoundError } from './errors.js';
-export { expireHeldBookings } from './service.js';
+export {
+  expireHeldBookings,
+  type BookingDeps,
+  type RefundRequester,
+  type RefundsLookup,
+} from './service.js';
 
 /** Hold-expiry sweeper: drains overdue holds in batches every 15 s. */
 export function bookingTasks(db: Db): PeriodicTask[] {

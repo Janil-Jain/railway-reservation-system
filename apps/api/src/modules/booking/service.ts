@@ -1,15 +1,44 @@
-import type { BookingStatus, BookingView, CreateBookingRequest, User } from '@railway/shared';
+import type {
+  BookingStatus,
+  BookingView,
+  CancellationResponse,
+  CreateBookingRequest,
+  RefundView,
+  User,
+} from '@railway/shared';
 import type { Db, DbOrTx, Tx } from '../../platform/db.js';
 import { emitEvent } from '../../platform/outbox.js';
 import { withTransaction } from '../../platform/tx.js';
 import { resolveJourney } from '../catalog/index.js';
 import { holdSeats, releaseAllocations, seatsForBookings } from '../inventory/index.js';
 import { nextStatus, type BookingCommand } from './domain/booking-state.js';
-import { BookingClosedError, BookingNotFoundError } from './errors.js';
+import { cancellationRefund } from './domain/cancellation-policy.js';
+import {
+  AlreadyDepartedError,
+  BookingClosedError,
+  BookingNotCancellableError,
+  BookingNotFoundError,
+  PassengerNotActiveError,
+  UnknownPassengerError,
+} from './errors.js';
 import * as repo from './repository.js';
+
+/** Port implemented by payments: refund part of a booking's applied payment (inside our tx). */
+export type RefundRequester = (
+  tx: Tx,
+  input: { bookingId: string; amountMinor: number; reason: 'PASSENGER_CANCELLED' },
+) => Promise<void>;
+
+/** Port implemented by payments: refunds of these bookings, for the booking view. */
+export type RefundsLookup = (
+  db: DbOrTx,
+  bookingIds: readonly string[],
+) => Promise<(RefundView & { bookingId: string })[]>;
 
 export interface BookingDeps {
   holdTtlSeconds: number;
+  requestRefund: RefundRequester;
+  refundsFor: RefundsLookup;
 }
 
 const EVENT_FOR: Record<BookingStatus, string> = {
@@ -86,7 +115,7 @@ export async function createBooking(
     aggregateId: booking.id,
     payload: { bookingId: booking.id, pnr: booking.pnr, trainRunId: journey.trainRunId },
   });
-  return requireView(await loadViews(tx, { ids: [booking.id] }));
+  return requireView(await loadViews(tx, deps, { ids: [booking.id] }));
 }
 
 /**
@@ -99,6 +128,7 @@ export async function applyCommand(
   command: BookingCommand,
   actor: string,
   reason?: string,
+  details: Record<string, unknown> = {},
 ): Promise<BookingStatus> {
   const to = nextStatus(booking.status, command);
   await repo.updateStatus(tx, booking.id, booking.status, to);
@@ -113,18 +143,23 @@ export async function applyCommand(
     eventType: EVENT_FOR[to],
     aggregateType: 'booking',
     aggregateId: booking.id,
-    payload: { bookingId: booking.id, from: booking.status, to },
+    payload: { ...details, bookingId: booking.id, from: booking.status, to },
   });
   return to;
 }
 
 /** The user gives up a HELD booking; seats are released immediately. */
-export async function abandonBooking(tx: Tx, user: User, bookingId: string): Promise<BookingView> {
+export async function abandonBooking(
+  tx: Tx,
+  deps: BookingDeps,
+  user: User,
+  bookingId: string,
+): Promise<BookingView> {
   const booking = await repo.lockBooking(tx, bookingId);
   if (!booking || booking.userId !== user.id) throw new BookingNotFoundError();
   await applyCommand(tx, booking, 'ABANDON', `user:${user.id}`); // throws unless HELD
   await releaseAllocations(tx, { bookingId, reason: 'ABANDONED' });
-  return requireView(await loadViews(tx, { ids: [bookingId] }));
+  return requireView(await loadViews(tx, deps, { ids: [bookingId] }));
 }
 
 /**
@@ -152,16 +187,100 @@ export async function expireHeldBookings(db: Db, limit = 100): Promise<number> {
   return expired;
 }
 
-export async function getBookingByPnr(db: Db, viewer: User, pnr: string): Promise<BookingView> {
-  const [view] = await loadViews(db, { pnr });
+export async function getBookingByPnr(
+  db: Db,
+  deps: BookingDeps,
+  viewer: User,
+  pnr: string,
+): Promise<BookingView> {
+  const [view] = await loadViews(db, deps, { pnr });
   // Someone else's booking is reported as missing: PNRs must not be probeable.
   if (!view || (view.userId !== viewer.id && viewer.role !== 'ADMIN'))
     throw new BookingNotFoundError();
   return stripOwner(view);
 }
 
-export async function listBookings(db: Db, user: User): Promise<BookingView[]> {
-  return (await loadViews(db, { userId: user.id })).map(stripOwner);
+export async function listBookings(db: Db, deps: BookingDeps, user: User): Promise<BookingView[]> {
+  return (await loadViews(db, deps, { userId: user.id })).map(stripOwner);
+}
+
+/**
+ * Cancels some passengers of a confirmed booking (booking-invariants.md §8). One transaction, lock
+ * order booking → allocations → payment intent → refunds: release their seats (sellable at once),
+ * record each passenger's policy refund, move the booking to PARTIALLY_CANCELLED or CANCELLED, and
+ * request one refund for the total (Σ refunds ≤ captured is enforced by payments, I5).
+ */
+export async function cancelPassengers(
+  tx: Tx,
+  deps: BookingDeps,
+  user: User,
+  bookingId: string,
+  passengerIds: readonly string[],
+): Promise<CancellationResponse> {
+  const booking = await repo.lockBooking(tx, bookingId);
+  if (!booking || booking.userId !== user.id) throw new BookingNotFoundError();
+  if (booking.status !== 'CONFIRMED' && booking.status !== 'PARTIALLY_CANCELLED') {
+    throw new BookingNotCancellableError(booking.status);
+  }
+  const now = await repo.dbNow(tx);
+  if (booking.boardingAt <= now) throw new AlreadyDepartedError();
+
+  const requested = [...new Set(passengerIds)];
+  const passengers = await repo.findPassengers(tx, [bookingId]);
+  const byId = new Map(passengers.map((p) => [p.id, p]));
+  const unknown = requested.filter((id) => !byId.has(id));
+  if (unknown.length > 0) throw new UnknownPassengerError(unknown);
+  const inactive = requested.filter((id) => byId.get(id)?.status !== 'ACTIVE');
+  if (inactive.length > 0) throw new PassengerNotActiveError(inactive);
+
+  const refunds = requested.map((id) => {
+    const p = byId.get(id);
+    if (!p) throw new UnknownPassengerError([id]);
+    return {
+      passengerId: id,
+      ...cancellationRefund({
+        fareMinor: p.fareMinor,
+        travelClass: booking.travelClass,
+        boardingAt: booking.boardingAt,
+        now,
+      }),
+    };
+  });
+
+  const released = await releaseAllocations(tx, {
+    bookingId,
+    passengerIds: requested,
+    reason: 'CANCELLED',
+  });
+  if (released !== requested.length) {
+    throw new Error(
+      `booking ${bookingId}: expected ${requested.length} seats to release, found ${released}`,
+    );
+  }
+  await repo.markPassengersCancelled(tx, refunds);
+
+  const remaining = passengers.filter((p) => p.status === 'ACTIVE').length - requested.length;
+  const refundMinor = refunds.reduce((sum, r) => sum + r.refundMinor, 0);
+  const deductionMinor = refunds.reduce((sum, r) => sum + r.deductionMinor, 0);
+  await applyCommand(
+    tx,
+    booking,
+    remaining === 0 ? 'CANCEL_REST' : 'CANCEL_SOME',
+    `user:${user.id}`,
+    `cancelled ${requested.length} passenger(s)`,
+    { passengerIds: requested, refundMinor },
+  );
+  if (refundMinor > 0) {
+    await deps.requestRefund(tx, {
+      bookingId,
+      amountMinor: refundMinor,
+      reason: 'PASSENGER_CANCELLED',
+    });
+  }
+  return {
+    booking: requireView(await loadViews(tx, deps, { ids: [bookingId] })),
+    cancellation: { passengerIds: requested, refundMinor, deductionMinor },
+  };
 }
 
 // ───────────── view assembly ─────────────
@@ -170,13 +289,15 @@ type OwnedView = BookingView & { userId: string };
 
 async function loadViews(
   db: DbOrTx,
+  deps: Pick<BookingDeps, 'refundsFor'>,
   where: { ids?: readonly string[]; pnr?: string; userId?: string },
 ): Promise<OwnedView[]> {
   const bookings = await repo.findBookings(db, where);
   const ids = bookings.map((b) => b.id);
-  const [passengers, seats] = await Promise.all([
+  const [passengers, seats, refunds] = await Promise.all([
     repo.findPassengers(db, ids),
     seatsForBookings(db, ids),
+    deps.refundsFor(db, ids),
   ]);
   const seatOf = new Map(seats.map((s) => [s.passengerId, s]));
 
@@ -207,11 +328,15 @@ async function loadViews(
           gender: p.gender,
           status: p.status,
           fareMinor: p.fareMinor,
+          refundMinor: p.refundMinor,
           seat: seat
             ? { coachCode: seat.coachCode, seatNumber: seat.seatNumber, berthType: seat.berthType }
             : null,
         };
       }),
+    refunds: refunds
+      .filter((r) => r.bookingId === b.id)
+      .map((r) => ({ id: r.id, amountMinor: r.amountMinor, reason: r.reason, status: r.status })),
   }));
 }
 

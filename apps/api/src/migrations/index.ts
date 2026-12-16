@@ -5,6 +5,7 @@ import * as catalog from './202612161400_catalog.js';
 import * as inventoryAllocations from './202612161500_inventory_allocations.js';
 import * as booking from './202612161600_booking.js';
 import * as payments from './202612161700_payments.js';
+import * as cancellation from './202612161800_cancellation.js';
 
 /**
  * Every migration, in order. Static imports (instead of scanning the folder) so the same list works
@@ -17,4 +18,5 @@ export const migrations: Record<string, Migration> = {
   '202612161500_inventory_allocations': inventoryAllocations,
   '202612161600_booking': booking,
   '202612161700_payments': payments,
+  '202612161800_cancellation': cancellation,
 };

@@ -1,6 +1,7 @@
 import {
   BookingListResponse,
   BookingResponse,
+  CancelPassengersRequest,
   CreateBookingRequest,
   Pnr,
   type BookingView,
@@ -58,7 +59,35 @@ export function bookingRoutes(deps: BookingRouteDeps) {
           `user:${user.id}`,
           async (tx) => ({
             statusCode: 200,
-            body: { booking: await service.abandonBooking(tx, user, req.params.id) },
+            body: { booking: await service.abandonBooking(tx, deps, user, req.params.id) },
+          }),
+          etagOf,
+        );
+      },
+    );
+
+    r.post(
+      '/bookings/:id/cancellations',
+      {
+        schema: { params: z.object({ id: z.uuid() }), body: CancelPassengersRequest },
+        preHandler: requireUser,
+      },
+      (req, reply) => {
+        const user = currentUser(req);
+        return sendIdempotent(
+          db,
+          req,
+          reply,
+          `user:${user.id}`,
+          async (tx) => ({
+            statusCode: 200,
+            body: await service.cancelPassengers(
+              tx,
+              deps,
+              user,
+              req.params.id,
+              req.body.passengerIds,
+            ),
           }),
           etagOf,
         );
@@ -72,7 +101,7 @@ export function bookingRoutes(deps: BookingRouteDeps) {
         preHandler: requireUser,
       },
       async (req, reply) => {
-        const booking = await service.getBookingByPnr(db, currentUser(req), req.params.pnr);
+        const booking = await service.getBookingByPnr(db, deps, currentUser(req), req.params.pnr);
         return reply.headers(etagOf({ booking })).send({ booking });
       },
     );
@@ -80,7 +109,7 @@ export function bookingRoutes(deps: BookingRouteDeps) {
     r.get(
       '/me/bookings',
       { schema: { response: { 200: BookingListResponse } }, preHandler: requireUser },
-      async (req) => ({ bookings: await service.listBookings(db, currentUser(req)) }),
+      async (req) => ({ bookings: await service.listBookings(db, deps, currentUser(req)) }),
     );
   };
 }

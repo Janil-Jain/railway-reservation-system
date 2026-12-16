@@ -24,6 +24,8 @@ export {
   MAX_REFUND_ATTEMPTS,
   processWebhookInbox,
   reconcilePayments,
+  refundsForBookings,
+  requestBookingRefund,
   settlePayment,
   type PaymentsDeps,
 } from './service.js';

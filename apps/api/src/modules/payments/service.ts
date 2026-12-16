@@ -447,3 +447,22 @@ export async function executeDueRefunds(deps: PaymentsDeps, limit = 20): Promise
   }
   return handled;
 }
+
+// ───────────── ports for the booking module ─────────────
+
+/**
+ * Refunds part of the payment that paid for a booking (cancellations). Runs in the caller's
+ * transaction, which already holds the booking lock; createRefund enforces I5.
+ */
+export async function requestBookingRefund(
+  tx: Tx,
+  input: { bookingId: string; amountMinor: number; reason: 'PASSENGER_CANCELLED' },
+): Promise<void> {
+  const intent = await repo.findAppliedIntent(tx, input.bookingId);
+  if (!intent) throw new Error(`booking ${input.bookingId} has no applied payment to refund`);
+  await createRefund(tx, { intentId: intent.id, ...input });
+}
+
+export function refundsForBookings(db: Db | Tx, bookingIds: readonly string[]) {
+  return repo.findRefundsForBookings(db, bookingIds);
+}

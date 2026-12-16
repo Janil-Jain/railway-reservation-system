@@ -137,6 +137,7 @@ export function findPassengers(db: DbOrTx, bookingIds: readonly string[]) {
       'gender',
       'status',
       'fareMinor',
+      'refundMinor',
       'berthPreference',
     ])
     .where('bookingId', 'in', bookingIds)
@@ -212,4 +213,27 @@ export function findBookingForReallocation(db: DbOrTx, id: string) {
     ])
     .where('id', '=', id)
     .executeTakeFirst();
+}
+
+/** The database clock (invariant I9): business time checks never use the app server's clock. */
+export async function dbNow(db: DbOrTx): Promise<Date> {
+  const { rows } = await sql<{ now: Date }>`SELECT now() AS now`.execute(db);
+  const now = rows[0]?.now;
+  if (!now) throw new Error('database returned no time');
+  return now;
+}
+
+export async function markPassengersCancelled(
+  db: DbOrTx,
+  refunds: readonly { passengerId: string; refundMinor: number }[],
+): Promise<void> {
+  for (const r of refunds) {
+    const res = await db
+      .updateTable('bookingPassengers')
+      .set({ status: 'CANCELLED', cancelledAt: sql`now()`, refundMinor: r.refundMinor })
+      .where('id', '=', r.passengerId)
+      .where('status', '=', 'ACTIVE')
+      .executeTakeFirst();
+    if (res.numUpdatedRows !== 1n) throw new Error(`passenger ${r.passengerId} was not ACTIVE`);
+  }
 }

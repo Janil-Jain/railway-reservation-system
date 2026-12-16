@@ -34,6 +34,7 @@ export interface BookingPassengersTable {
   fareMinor: number;
   status: ColumnType<'ACTIVE' | 'CANCELLED', never, 'ACTIVE' | 'CANCELLED'>;
   cancelledAt: ColumnType<Date | null, never, unknown>;
+  refundMinor: ColumnType<number | null, never, number>;
 }
 
 export interface BookingEventsTable {

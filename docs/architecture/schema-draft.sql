@@ -175,8 +175,10 @@ CREATE TABLE booking_passengers (
   fare_minor       bigint NOT NULL CHECK (fare_minor >= 0),   -- snapshot of the fare charged
   status           text NOT NULL DEFAULT 'ACTIVE' CHECK (status IN ('ACTIVE', 'CANCELLED')),
   cancelled_at     timestamptz,
+  refund_minor     bigint CHECK (refund_minor >= 0 AND refund_minor <= fare_minor),  -- set when cancelled
   UNIQUE (booking_id, seq),
-  CHECK ((status = 'CANCELLED') = (cancelled_at IS NOT NULL))
+  CHECK ((status = 'CANCELLED') = (cancelled_at IS NOT NULL)),
+  CONSTRAINT booking_passengers_refund_iff_cancelled CHECK ((status = 'CANCELLED') = (refund_minor IS NOT NULL))
 );
 
 -- Append-only audit trail of every status change (invariant I8).

@@ -60,9 +60,11 @@ Integration tests need the services running. A migrated template DB is built onc
   `test/helpers/inventory-fixtures.ts` (`tinyRun`, `stubBooking`),
   `test/helpers/booking-fixtures.ts` (`bookingRequest`, `createHeldBooking`).
 - Booking transitions: always `applyCommand(tx, lockedBooking, command, actor)` (booking module).
+  Booking reaches payments only through injected ports (`RefundRequester`, `RefundsLookup`).
 - Money: `settlePayment` is the only way a payment result touches a booking; refunds only via
   `createRefund(tx, …)` (enforces I5). Tests assert `moneyKeptWithoutBooking(db)` is empty (I4)
-  (`test/helpers/payment-fixtures.ts`; the test app exposes its in-memory `provider`).
+  (`test/helpers/payment-fixtures.ts`: `confirmedBooking`, `deliver`, `expireHold`; the test app
+  exposes its in-memory `provider`).
 - Module tables: declare them in the module's `schema.ts` via `declare module '../../platform/db.js'`.
 
 ## Hard rules

@@ -19,6 +19,8 @@ import {
   FakePaymentProvider,
   paymentRoutes,
   redisStore,
+  refundsForBookings,
+  requestBookingRefund,
   type PaymentProvider,
 } from './modules/payments/index.js';
 
@@ -88,9 +90,17 @@ export async function buildApp({ config, db, redis, paymentProvider }: AppDeps) 
     catalogRoutes({ db, provisionSeats: provisionRunSeats, availability: availableSeats }),
     { prefix: '/v1' },
   );
-  await app.register(bookingRoutes({ db, holdTtlSeconds: config.SEAT_HOLD_TTL_SECONDS }), {
-    prefix: '/v1',
-  });
+  await app.register(
+    bookingRoutes({
+      db,
+      holdTtlSeconds: config.SEAT_HOLD_TTL_SECONDS,
+      requestRefund: requestBookingRefund,
+      refundsFor: refundsForBookings,
+    }),
+    {
+      prefix: '/v1',
+    },
+  );
   await app.register(
     paymentRoutes({
       db,

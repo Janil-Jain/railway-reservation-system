@@ -116,15 +116,20 @@ harness, architecture docs, invariants, schema draft, CLAUDE.md + Claude Code co
   each scenario; races: success vs hold sweeper, concurrent settlement, many late payments for few
   seats, concurrent partial refunds (I5). Settlement guards mutation-tested.
 
-## 🔜 M7 — Cancellation and refunds
+## ✅ M7 — Cancellation and refunds
 
-- Cancellation policy (pure, table-driven tests).
-- `POST /v1/bookings/:id/cancellations` (per-passenger, idempotent); seats released immediately.
-- Refund status in the booking view (the executor shipped in M6).
-- **Exit tests:** Σ refunds ≤ captured under concurrent partial cancellations; cancel after
-  departure rejected; executor retry idempotency.
+- Pure cancellation policy (flat / 25 % / 50 % / none by hours to departure; rounding up; never
+  below the flat charge or above the fare) with boundary-table tests.
+- `POST /v1/bookings/:id/cancellations` (per passenger, idempotent): seats released at once,
+  per-passenger `refund_minor`, `PARTIALLY_CANCELLED` / `CANCELLED`, one refund for the total via
+  the `RefundRequester` port (I5 enforced in payments).
+- Booking view now shows per-passenger refunds and the booking's refunds with their status
+  (`RefundsLookup` port).
+- **Tests:** 12 policy unit tests; 10 integration tests incl. time-based amounts, < 4 h,
+  departed, ownership, unknown/already-cancelled passengers, concurrent cancellations (different
+  passengers / same passenger), resale of a cancelled seat; I4 asserted after each. Mutation-tested.
 
-## ⬜ M8 — Web application
+## 🔜 M8 — Web application
 
 - Search → results → class/fare → passenger form → hold with live countdown → pay (fake provider
   page) → confirmation/PNR → my bookings → cancel.

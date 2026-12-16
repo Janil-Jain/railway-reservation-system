@@ -268,3 +268,22 @@ export async function noteRefundError(db: DbOrTx, id: string, error: string): Pr
     .where('id', '=', id)
     .execute();
 }
+
+export function findAppliedIntent(db: DbOrTx, bookingId: string) {
+  return db
+    .selectFrom('paymentIntents')
+    .select(['id', 'amountMinor'])
+    .where('bookingId', '=', bookingId)
+    .where('applied', '=', true)
+    .executeTakeFirst();
+}
+
+export function findRefundsForBookings(db: DbOrTx, bookingIds: readonly string[]) {
+  if (bookingIds.length === 0) return Promise.resolve([]);
+  return db
+    .selectFrom('refunds')
+    .select(['id', 'bookingId', 'amountMinor', 'reason', 'status'])
+    .where('bookingId', 'in', bookingIds)
+    .orderBy('createdAt')
+    .execute();
+}
