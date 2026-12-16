@@ -1,42 +1,35 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import type { FastifyInstance } from 'fastify';
-import type { Redis } from 'ioredis';
-import { buildApp } from '../src/app.js';
-import { loadConfig } from '../src/platform/config.js';
-import { createRedis } from '../src/platform/redis.js';
-import { createTestDb } from './helpers/test-db.js';
+import { createTestApp } from './helpers/test-app.js';
 
 describe('health endpoints (real Postgres + Redis)', () => {
-  let app: FastifyInstance;
-  let redis: Redis;
-  let drop: () => Promise<void>;
+  let t: Awaited<ReturnType<typeof createTestApp>>;
 
   beforeAll(async () => {
-    const testDb = await createTestDb();
-    drop = testDb.drop;
-    const config = loadConfig({
-      NODE_ENV: 'test',
-      LOG_LEVEL: 'silent',
-      DATABASE_URL: testDb.url,
-      REDIS_URL: process.env.REDIS_URL ?? 'redis://localhost:6379',
+    t = await createTestApp();
+  });
+  afterAll(() => t.close());
+
+  it('reports liveness and echoes a request id', async () => {
+    const res = await t.app.inject({
+      method: 'GET',
+      url: '/health/live',
+      headers: { 'x-request-id': 'abc-123' },
     });
-    redis = createRedis(config.REDIS_URL);
-    app = await buildApp({ config, db: testDb.db, redis });
-  });
-
-  afterAll(async () => {
-    await app.close();
-    redis.disconnect();
-    await drop();
-  });
-
-  it('reports liveness', async () => {
-    const res = await app.inject({ method: 'GET', url: '/health/live' });
     expect(res.statusCode).toBe(200);
+    expect(res.headers['x-request-id']).toBe('abc-123');
+  });
+
+  it('replaces request ids that are unsafe to log', async () => {
+    const res = await t.app.inject({
+      method: 'GET',
+      url: '/health/live',
+      headers: { 'x-request-id': 'bad\nid' },
+    });
+    expect(res.headers['x-request-id']).toMatch(/^[0-9a-f-]{36}$/);
   });
 
   it('reports readiness when Postgres and Redis are reachable', async () => {
-    const res = await app.inject({ method: 'GET', url: '/health/ready' });
+    const res = await t.app.inject({ method: 'GET', url: '/health/ready' });
     expect(res.json()).toEqual({ status: 'ok', postgres: 'up', redis: 'up' });
   });
 });

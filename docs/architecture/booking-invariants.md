@@ -155,18 +155,23 @@ Outbound idempotency: every provider call carries a stable key derived from our 
 
 ## 9. Failure recovery matrix
 
-| Crash / failure point                     | State left behind                         | Recovery                                                             |
-| ----------------------------------------- | ----------------------------------------- | -------------------------------------------------------------------- |
-| During hold tx                            | Nothing (rollback)                        | Client retries with same key                                         |
-| After hold, user disappears               | Booking `HELD`                            | Sweeper → `EXPIRED`, seats released                                  |
-| After intent insert, before provider call | Intent `CREATED`, no `provider_ref`       | Reconciler queries provider by our id; not found → `FAILED`          |
-| Provider charged, webhook lost            | Intent `PENDING`                          | Reconciler → success path                                            |
-| Webhook delivered twice / concurrently    | Inbox dedupe + `FOR UPDATE` + state guard | Second is a no-op                                                    |
-| Payment succeeds after hold expired       | Intent `SUCCEEDED`, booking `EXPIRED`     | Late-payment path: re-allocate or refund                             |
-| Refund provider call fails                | Refund `PENDING`                          | Executor retries; eventually `FAILED` + alert                        |
-| Redis lost                                | Queued jobs and cache gone                | Sweepers are DB-driven; repeatable jobs re-registered on worker boot |
-| Worker down for an hour                   | Holds past expiry still `HELD`            | Allocation releases lazily; sweeper catches up on restart            |
-| Outbox relay crashes mid-batch            | Some events published, not marked         | At-least-once: consumers must be idempotent (dedupe by event id)     |
+| Crash / failure point                     | State left behind                                              | Recovery                                                                                                                                                                                                           |
+| ----------------------------------------- | -------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| During hold tx                            | Nothing (rollback)                                             | Client retries with same key                                                                                                                                                                                       |
+| After hold, user disappears               | Booking `HELD`                                                 | Sweeper → `EXPIRED`, seats released                                                                                                                                                                                |
+| After intent insert, before provider call | Intent `CREATED`, no `provider_ref`                            | Reconciler queries provider by our id; not found → `FAILED`                                                                                                                                                        |
+| Provider charged, webhook lost            | Intent `PENDING`                                               | Reconciler → success path                                                                                                                                                                                          |
+| Webhook delivered twice / concurrently    | Inbox dedupe + `FOR UPDATE` + state guard                      | Second is a no-op                                                                                                                                                                                                  |
+| Payment succeeds after hold expired       | Intent `SUCCEEDED`, booking `EXPIRED`                          | Late-payment path: re-allocate or refund                                                                                                                                                                           |
+| Refund provider call fails                | Refund `PENDING`                                               | Executor retries; eventually `FAILED` + alert                                                                                                                                                                      |
+| Redis lost                                | Cache, rate limits, and relayed-but-unconsumed event jobs gone | Periodic tasks (sweepers, reconcilers) are DB-driven and unaffected; unrelayed events stay in `outbox_events`; replay the window with `pnpm --filter @railway/api events:requeue -- <ISO time>` (consumers dedupe) |
+| Worker down for an hour                   | Holds past expiry still `HELD`                                 | Allocation releases lazily; sweeper catches up on restart                                                                                                                                                          |
+| Outbox relay crashes mid-batch            | Some events published, not marked                              | At-least-once: consumers must be idempotent (dedupe by event id)                                                                                                                                                   |
+| Event handler keeps failing               | BullMQ job in failed set (kept 7 days)                         | Retried with backoff (10 attempts), logged as error; fix and retry the job or requeue the window                                                                                                                   |
+
+**Rule:** event delivery is a fast path, never the only path. Any reaction whose absence would break
+an invariant (confirming a paid booking, executing a refund, releasing an expired hold) must also
+be reached by a DB-driven periodic task.
 
 ## 10. Required tests for this area
 

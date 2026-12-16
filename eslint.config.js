@@ -29,7 +29,13 @@ export default tseslint.config(
   },
   {
     // Entry points may print to stdout; tests may use non-null assertions on fixtures.
-    files: ['apps/api/src/worker.ts', 'scripts/**', '**/*.test.ts', '**/test/**'],
+    files: [
+      'apps/api/src/worker.ts',
+      'apps/api/src/cli/**',
+      'scripts/**',
+      '**/*.test.ts',
+      '**/test/**',
+    ],
     rules: { 'no-console': 'off', '@typescript-eslint/no-non-null-assertion': 'off' },
   },
   { files: ['**/*.js', '**/*.mjs'], ...tseslint.configs.disableTypeChecked },

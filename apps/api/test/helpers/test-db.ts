@@ -1,38 +1,40 @@
 import { randomBytes } from 'node:crypto';
 import pg from 'pg';
+import { inject } from 'vitest';
 import { createDb, type Db } from '../../src/platform/db.js';
+import { adminUrl, baseTestUrl, withDatabase } from './urls.js';
 
-const baseUrl =
-  process.env.TEST_DATABASE_URL ?? 'postgres://railway:railway@localhost:5432/railway_test';
+export interface TestDb {
+  db: Db;
+  url: string;
+  drop: () => Promise<void>;
+}
 
 /**
- * Creates an isolated, throwaway database for one test file and returns a Kysely handle.
+ * Creates an isolated, fully migrated database for one test file (cloned from the run's template).
  * Real Postgres on purpose: locking, constraints and isolation cannot be faked.
  */
-export async function createTestDb(): Promise<{ db: Db; url: string; drop: () => Promise<void> }> {
+export async function createTestDb(options: { maxConnections?: number } = {}): Promise<TestDb> {
   const name = `test_${randomBytes(6).toString('hex')}`;
-  const admin = new pg.Client({ connectionString: withDb(baseUrl, 'postgres') });
-  await admin.connect();
-  await admin.query(`CREATE DATABASE ${name}`);
-  await admin.end();
-
-  const url = withDb(baseUrl, name);
-  const db = createDb(url);
+  await admin(`CREATE DATABASE ${name} TEMPLATE ${inject('templateDatabase')}`);
+  const url = withDatabase(baseTestUrl(), name);
+  const db = createDb(url, options);
   return {
     db,
     url,
     drop: async () => {
       await db.destroy();
-      const c = new pg.Client({ connectionString: withDb(baseUrl, 'postgres') });
-      await c.connect();
-      await c.query(`DROP DATABASE IF EXISTS ${name} WITH (FORCE)`);
-      await c.end();
+      await admin(`DROP DATABASE IF EXISTS ${name} WITH (FORCE)`);
     },
   };
 }
 
-function withDb(url: string, db: string): string {
-  const u = new URL(url);
-  u.pathname = `/${db}`;
-  return u.toString();
+async function admin(text: string) {
+  const client = new pg.Client({ connectionString: adminUrl() });
+  await client.connect();
+  try {
+    await client.query(text);
+  } finally {
+    await client.end();
+  }
 }

@@ -9,21 +9,27 @@ pnpm workspace (api, web, shared), strict TS, ESLint + Prettier, module-boundary
 Postgres/Redis scripts + docker-compose, config validation, health endpoints, throwaway-DB test
 harness, architecture docs, invariants, schema draft, CLAUDE.md + Claude Code config.
 
-## 🔜 M1 — Platform core
+## ✅ M1 — Platform core
 
-- Kysely `Migrator` + `pnpm db:migrate` / `db:migrate:test`; test helper migrates each test DB
-  (template database for speed).
-- `CamelCasePlugin`; `Database` interface per module.
-- `withTransaction(db, fn)` helper; `Tx` passing convention.
-- `AppError` hierarchy + problem+json error handler; Postgres error translation helpers.
-- zod type provider, `@fastify/helmet`, `@fastify/sensible`, request-id propagation.
-- Idempotency: `idempotency_keys` migration + Fastify preHandler / `completeIdempotent(tx, …)`.
-- Outbox: `outbox_events` migration + `emit(tx, event)`; relay job (BullMQ repeatable) in worker.
-- Worker bootstrap: BullMQ connection, job registry, graceful shutdown.
-- **Exit tests:** idempotency replay / reuse-with-different-body / concurrent same-key;
-  outbox emitted only on commit; error mapping.
+- Kysely `Migrator` with a static migration list (`src/migrations/index.ts`), `pnpm db:migrate`;
+  tests clone a migrated template database per file (`test/global-setup.ts`).
+- `CamelCasePlugin`; `Database` interface extended by modules via declaration merging.
+- `withTransaction(db, fn)` (translates Postgres race errors to `ConcurrencyConflictError`).
+- `AppError` hierarchy, problem+json handler (validation, 404, Fastify client errors, 500 hiding),
+  `translatePgError` with constraint → domain-error mapping.
+- zod type provider, helmet, safe request-id propagation (`x-request-id`).
+- Idempotency: `idempotency_keys` (with claim tokens), `executeIdempotent`, `sendIdempotent`
+  route helper, hourly purge.
+- Outbox: `outbox_events`, `emitEvent(tx, …)`, `relayOutboxBatch` (SKIP LOCKED), BullMQ
+  `domain-events` delivery, `consumed_events` + `consumeOnce` for exactly-once effects.
+- Worker runtime: in-process DB-driven periodic tasks (not Redis-dependent) + BullMQ event worker,
+  graceful shutdown.
+- **Tests (38 in api):** replay, reuse with a different body, canonical hashing, concurrent
+  duplicates, stale-claim takeover, takeover-vs-stalled-attempt race; outbox commit/rollback,
+  at-least-once, concurrent relays without duplicates; consumeOnce under concurrency; worker
+  end-to-end; outbox requeue after Redis loss; error mapping incl. real lock timeout.
 
-## ⬜ M2 — Identity
+## 🔜 M2 — Identity
 
 - `users`, `user_sessions`; register, login, logout, `me`. Password hashing with `@node-rs/argon2`.
 - Opaque session token in an httpOnly, Secure, SameSite=Lax cookie; hashed at rest.

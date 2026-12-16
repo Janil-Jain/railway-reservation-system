@@ -1,0 +1,41 @@
+import type { FastifyReply, FastifyRequest } from 'fastify';
+import { z } from 'zod';
+import type { Db, Tx } from '../db.js';
+import { IdempotencyKeyRequiredError } from '../errors.js';
+import { executeIdempotent, hashRequest, type StoredResponse } from '../idempotency.js';
+
+const KeySchema = z.uuid();
+
+/**
+ * Runs a mutating route handler exactly once per Idempotency-Key and sends its response.
+ * Replays carry `Idempotent-Replayed: true`. `owner` scopes keys, e.g. `user:<id>`.
+ *
+ *   app.post('/v1/bookings', async (req, reply) =>
+ *     sendIdempotent(db, req, reply, `user:${req.user.id}`, (tx) => createBooking(tx, req.body)));
+ */
+export async function sendIdempotent(
+  db: Db,
+  req: FastifyRequest,
+  reply: FastifyReply,
+  owner: string,
+  handler: (tx: Tx) => Promise<StoredResponse>,
+): Promise<FastifyReply> {
+  const parsed = KeySchema.safeParse(req.headers['idempotency-key']);
+  if (!parsed.success) throw new IdempotencyKeyRequiredError();
+
+  const route = req.routeOptions.url ?? req.url;
+  const result = await executeIdempotent(
+    db,
+    {
+      scope: `${owner}:${req.method} ${route}`,
+      key: parsed.data,
+      // Hash the concrete URL (path params) + body: same key with other params is a reuse.
+      requestHash: hashRequest(req.method, req.url, req.body ?? null),
+    },
+    handler,
+  );
+  return reply
+    .code(result.statusCode)
+    .header('idempotent-replayed', String(result.replayed))
+    .send(result.body);
+}

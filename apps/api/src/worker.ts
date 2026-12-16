@@ -1,9 +1,29 @@
 /**
  * Background worker entrypoint: same codebase as the API, separate process.
- * Will host the hold-expiry sweeper, payment reconciler and outbox relay (milestones M3–M6).
- * Every job must be idempotent and safe to run concurrently with itself.
+ * Every task must be idempotent and safe to run concurrently with itself (several workers may run).
  */
+import { pino } from 'pino';
 import { loadConfig } from './platform/config.js';
+import { createDb } from './platform/db.js';
+import { startWorker } from './worker/runtime.js';
 
 const config = loadConfig();
-console.log(`worker started (env=${config.NODE_ENV}); no jobs registered yet`);
+const log = pino({ level: config.LOG_LEVEL, base: { process: 'worker' } });
+const db = createDb(config.DATABASE_URL);
+const worker = startWorker({
+  db,
+  redis: { url: config.REDIS_URL, maxRetriesPerRequest: null },
+  log,
+  handlers: [],
+  tasks: [],
+});
+log.info('worker started');
+
+const shutdown = async (signal: string) => {
+  log.info({ signal }, 'worker shutting down');
+  await worker.stop();
+  await db.destroy();
+  process.exit(0);
+};
+process.once('SIGINT', () => void shutdown('SIGINT'));
+process.once('SIGTERM', () => void shutdown('SIGTERM'));

@@ -17,14 +17,17 @@ else in this repo.
 
 ```bash
 pnpm services:up        # start local Postgres 16 + Redis 7 (no Docker); services:status / services:down
+pnpm db:migrate         # apply migrations to DATABASE_URL (apps/api/.env)
 pnpm --filter @railway/api dev          # API on :3000 (reads apps/api/.env)
+pnpm --filter @railway/api dev:worker   # worker: outbox relay, event handlers, periodic tasks
 pnpm --filter @railway/web dev          # web on :5173, proxies /api → :3000
 pnpm check              # format:check + lint + module boundaries + typecheck + all tests — run before every commit
 pnpm --filter @railway/api test -- test/some.test.ts   # one file
 pnpm format             # prettier --write
 ```
 
-Integration tests need the services running. Each test file creates and drops its own database.
+Integration tests need the services running. A migrated template DB is built once per run
+(`test/global-setup.ts`); each test file clones it with `createTestDb()` / `createTestApp()`.
 
 ## Layout
 
@@ -36,6 +39,19 @@ Integration tests need the services running. Each test file creates and drops it
 - `apps/api/src/migrations/`: forward-only; **never edit a committed migration** (a hook blocks it).
 - `apps/api/test/`: integration + concurrency tests; `test/helpers/test-db.ts`.
 - `packages/shared/`: zod contracts and value types shared by api and web.
+
+## Platform building blocks (use these, don't reinvent them)
+
+- `withTransaction(db, fn)`: `platform/tx.ts`. Outermost use case only; pass `tx` down.
+- `sendIdempotent(db, req, reply, owner, (tx) => …)`: every mutating route.
+  `platform/http/idempotent-route.ts`.
+- `emitEvent(tx, event)`: inside the state-changing tx. Consumers implement `EventHandler`
+  (`platform/events.ts`) and are wired in `worker.ts`; `consumeOnce` is applied for you.
+- `PeriodicTask` (`platform/periodic.ts`): sweepers/reconcilers; register in `worker.ts`.
+- Errors: throw `AppError` subclasses (`platform/errors.ts`); map constraints with
+  `translatePgError(err, { constraint_name: () => new DomainError() })`.
+- New tables: add a migration to `src/migrations/` **and** to `src/migrations/index.ts`.
+- jsonb parameters: always `jsonb(value)` from `platform/db.ts`.
 
 ## Hard rules
 

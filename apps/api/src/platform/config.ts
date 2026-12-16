@@ -20,3 +20,8 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
   }
   return parsed.data;
 }
+
+/** For tools (migrations, seeds) that need only the database, not the full app config. */
+export function loadDatabaseUrl(env: NodeJS.ProcessEnv = process.env): string {
+  return z.url().parse(env.DATABASE_URL);
+}
