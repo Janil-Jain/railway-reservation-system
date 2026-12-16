@@ -98,19 +98,29 @@ harness, architecture docs, invariants, schema draft, CLAUDE.md + Claude Code co
   rollback + key release on `SEATS_UNAVAILABLE`, ownership, concurrent sweepers, sweeper vs
   abandon, sweepers vs new bookings releasing the same holds.
 
-## 🔜 M6 — Payments and reconciliation
+## ✅ M6 — Payments and reconciliation
 
-- `PaymentProvider` port + `FakePaymentProvider` (configurable success/failure/delay/lost-webhook).
-- Intents, provider call outside tx, signed webhook endpoint → inbox → worker processor.
-- Confirm flow; reconciler; late-payment path (re-allocate or refund); amount-mismatch review flag.
-- **Exit tests:** duplicate/out-of-order webhooks; lost webhook recovered by reconciler;
-  payment-vs-sweeper race at the expiry boundary; double charge → auto refund.
+- `payment_intents` (one open and one _applied_ payment per booking, enforced by partial unique
+  indexes), `payment_webhook_inbox`, `refunds`.
+- `PaymentProvider` port; `FakePaymentProvider` (HMAC-signed webhooks; memory store for tests,
+  Redis store so the API and worker share it in development; scriptable failures).
+- Two-phase initiation (`POST /v1/bookings/:id/payments`): intent committed with the idempotency
+  key, provider called after commit; retries resume. Dev-only `/v1/dev/fake-checkout/:intentId`.
+- Raw-body signed webhook endpoint → deduplicated inbox → worker processing.
+- Settlement: confirm (I2), late payment re-allocation (advisory lock before booking) or full
+  refund, duplicate-payment refund, amount-mismatch review flag; failures never override success.
+- Reconciler (lost webhooks, never-submitted intents, crash mid-settlement) and refund executor
+  (lease/backoff, provider idempotency by refund id, permanent failure → `RefundFailed`). The
+  executor moved here from M7 because M6 already creates refunds (I4).
+- **Tests (20):** every money path, with an I4 query (`moneyKeptWithoutBooking`) asserted after
+  each scenario; races: success vs hold sweeper, concurrent settlement, many late payments for few
+  seats, concurrent partial refunds (I5). Settlement guards mutation-tested.
 
-## ⬜ M7 — Cancellation and refunds
+## 🔜 M7 — Cancellation and refunds
 
 - Cancellation policy (pure, table-driven tests).
 - `POST /v1/bookings/:id/cancellations` (per-passenger, idempotent); seats released immediately.
-- Refund executor with retry/backoff, `FAILED` alerting; refund status in booking view.
+- Refund status in the booking view (the executor shipped in M6).
 - **Exit tests:** Σ refunds ≤ captured under concurrent partial cancellations; cancel after
   departure rejected; executor retry idempotency.
 

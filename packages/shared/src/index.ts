@@ -4,3 +4,4 @@ export * from './booking.js';
 export * from './catalog.js';
 export * from './identity.js';
 export * from './money.js';
+export * from './payments.js';

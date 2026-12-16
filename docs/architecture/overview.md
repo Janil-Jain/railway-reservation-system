@@ -59,10 +59,10 @@ scripts/                              # dev-services.sh, boundary checker
 ## Module map
 
 ```
-identity ◄──────────── booking ──────► inventory ──► catalog
-                          │  ▲
-                          ▼  │ (events via outbox)
-                       payments          notifications ◄── (events)
+identity ◄──────────── booking ──────► inventory ◄┄┄ catalog (ports: seats, availability)
+                          ▲               ▲
+                          │ settlement    │
+                       payments ──────────┘ (via booking)     notifications ◄── (outbox events)
 ```
 
 | Module          | Owns tables                                                                      | Responsibility                                              |

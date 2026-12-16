@@ -128,7 +128,17 @@ export function findPassengers(db: DbOrTx, bookingIds: readonly string[]) {
   if (bookingIds.length === 0) return Promise.resolve([]);
   return db
     .selectFrom('bookingPassengers')
-    .select(['id', 'bookingId', 'seq', 'fullName', 'age', 'gender', 'status', 'fareMinor'])
+    .select([
+      'id',
+      'bookingId',
+      'seq',
+      'fullName',
+      'age',
+      'gender',
+      'status',
+      'fareMinor',
+      'berthPreference',
+    ])
     .where('bookingId', 'in', bookingIds)
     .orderBy('bookingId')
     .orderBy('seq')
@@ -174,4 +184,32 @@ export function lockOverdueHolds(db: DbOrTx, limit: number) {
     .forUpdate()
     .skipLocked()
     .execute();
+}
+
+/** Locks a booking for payment work and reports whether its hold is still live (DB clock). */
+export function lockForPayment(db: DbOrTx, id: string) {
+  return db
+    .selectFrom('bookings')
+    .select(['id', 'userId', 'status', 'totalMinor', 'currency'])
+    .select(sql<boolean>`hold_expires_at IS NOT NULL AND hold_expires_at > now()`.as('holdLive'))
+    .where('id', '=', id)
+    .forUpdate()
+    .executeTakeFirst();
+}
+
+export function findBookingForReallocation(db: DbOrTx, id: string) {
+  return db
+    .selectFrom('bookings')
+    .select([
+      'id',
+      'status',
+      'trainRunId',
+      'travelClass',
+      'fromStation',
+      'toStation',
+      'fromStopSeq',
+      'toStopSeq',
+    ])
+    .where('id', '=', id)
+    .executeTakeFirst();
 }

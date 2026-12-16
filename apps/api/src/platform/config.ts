@@ -12,6 +12,8 @@ const ConfigSchema = z.object({
     .default('false')
     .transform((v) => v === 'true'),
   SESSION_TTL_HOURS: z.coerce.number().int().min(1).max(720).default(168),
+  PAYMENT_PROVIDER: z.enum(['fake']).default('fake'),
+  PAYMENT_WEBHOOK_SECRET: z.string().min(16).default('dev-only-webhook-secret'),
   SEAT_HOLD_TTL_SECONDS: z.coerce.number().int().min(60).max(3600).default(600),
   PAYMENT_RECONCILE_AFTER_SECONDS: z.coerce.number().int().min(30).default(300),
 });
@@ -20,7 +22,11 @@ export type Config = z.infer<typeof ConfigSchema>;
 
 /** Parses configuration once at startup. Fails fast on invalid or missing values. */
 export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
-  const parsed = ConfigSchema.safeParse(env);
+  // The only provider so far is the fake one, which must never take real traffic.
+  const parsed = ConfigSchema.refine((c) => c.NODE_ENV !== 'production', {
+    error: 'No production payment provider is integrated yet; the fake one is development-only',
+    path: ['PAYMENT_PROVIDER'],
+  }).safeParse(env);
   if (!parsed.success) {
     throw new Error(`Invalid configuration:\n${z.prettifyError(parsed.error)}`);
   }

@@ -1,5 +1,6 @@
 import { Redis } from 'ioredis';
 import { buildApp } from '../../src/app.js';
+import { FakePaymentProvider } from '../../src/modules/payments/index.js';
 import { loadConfig } from '../../src/platform/config.js';
 import { createTestDb, type TestDb } from './test-db.js';
 import { testRedisUrl } from './urls.js';
@@ -16,11 +17,14 @@ export async function createTestApp() {
     REDIS_URL: testRedisUrl(),
   });
   const redis = new Redis(config.REDIS_URL, { maxRetriesPerRequest: null });
-  const app = await buildApp({ config, db: testDb.db, redis });
+  const provider = new FakePaymentProvider('test-webhook-secret-0123456789');
+  const app = await buildApp({ config, db: testDb.db, redis, paymentProvider: provider });
   return {
     app,
     db: testDb.db,
     dbUrl: testDb.url,
+    provider,
+    config,
     redis,
     close: async () => {
       await app.close();

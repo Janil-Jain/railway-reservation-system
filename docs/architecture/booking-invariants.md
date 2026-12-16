@@ -49,8 +49,11 @@ EXCLUDE USING gist (run_seat_id WITH =, segment WITH &&) WHERE (status IN ('HELD
 reused; re-holding a seat inserts a new row. The rows are the audit trail.
 
 **Payment intent:** `CREATED → PENDING → SUCCEEDED | FAILED`; `CREATED → FAILED` (couldn't reach
-provider and the reconciler confirms nothing was charged). `SUCCEEDED` is terminal for the intent;
-refunds are separate rows.
+provider and the reconciler confirms nothing was charged); `FAILED → SUCCEEDED` (the provider later
+reports a capture: money taken is the truth). `SUCCEEDED` is terminal; a late `FAILED` event never
+overrides it. `applied = true` marks the one payment that paid the booking (unique per booking);
+any other captured payment is refunded. At most one `CREATED`/`PENDING` intent per booking.
+Refunds are separate rows.
 
 **Refund:** `PENDING → SUCCEEDED | FAILED`. `FAILED` raises an operator alert. It never disappears.
 
@@ -114,26 +117,45 @@ piling up.
 
 ## 6. Payments and reconciliation
 
-1. **Initiate** (`POST /bookings/:id/payments`, idempotent): in a tx, lock booking, require `HELD`
-   and `hold_expires_at > now()`, insert `payment_intents(CREATED, amount = booking total)`. Commit.
-2. **Call provider outside any tx**, using our intent id as the provider-side idempotency key. On
-   success, store `provider_ref` and move to `PENDING`. On timeout, leave it: the reconciler
-   resolves it.
-3. **Webhook**: verify signature → `INSERT INTO payment_webhook_inbox … ON CONFLICT DO NOTHING`
-   (dedupe, I7) → respond 200 fast → process in the worker. Never trust webhook amounts without
-   comparing to the intent.
-4. **Reconciler** (worker, every minute): intents in `CREATED`/`PENDING` older than
-   `PAYMENT_RECONCILE_AFTER_SECONDS` → query the provider by our id → apply the same transition
-   function the webhook uses. Webhooks are an optimisation and the reconciler is the guarantee.
-5. **Apply success** (single tx): lock booking → lock intent → if intent already `SUCCEEDED`, no-op
-   → mark `SUCCEEDED` → then:
-   - booking `HELD` and its allocations still `HELD` → `inventory.confirm(tx)` → booking
-     `CONFIRMED` → outbox `BookingConfirmed`.
-   - otherwise (**late payment**: expired or abandoned) → **in a new transaction that takes the
-     (run, class) advisory lock before re-locking the booking** (lock order), try `inventory.holdSeats` for the same
-     journey and confirm immediately. If no seats are free, insert a full `refunds(PENDING)` row
-     with reason `LATE_PAYMENT_NO_INVENTORY` → outbox `RefundRequested`. (I4)
-6. Amount or currency mismatch → do not confirm; flag the intent for manual review and alert.
+Implemented in `modules/payments/service.ts`; the booking side in `modules/booking/payment-support.ts`.
+
+1. **Initiate** (`POST /v1/bookings/:id/payments`, idempotent), two phases:
+   - Phase 1, in a transaction that also completes the idempotency key: lock the booking, require
+     `HELD` with a live hold (DB clock), reuse the open intent or insert one (`CREATED`, amount =
+     booking total).
+   - Phase 2, after commit and **outside any transaction**: submit to the provider with our intent
+     id as its idempotency key, then record `provider_ref` and move to `PENDING`. Phase 2 runs on
+     every call including replays, so a timeout (503, retryable) or crash between phases heals on
+     retry with the same key, and the reconciler covers clients that never retry.
+2. **Webhook**: verify the HMAC signature over the raw body → `INSERT … ON CONFLICT DO NOTHING`
+   into the inbox (I7) → 200. The worker processes the inbox every second; settlement is idempotent
+   so concurrent processing is harmless.
+3. **Reconciler** (worker, every 30 s): asks the provider about intents unsettled for
+   `PAYMENT_RECONCILE_AFTER_SECONDS`, plus captured intents left neither applied, refunded nor
+   flagged (a crash mid-settlement), and settles them. `CREATED` + provider `NOT_FOUND` → `FAILED`.
+   Webhooks are the fast path; the reconciler is the guarantee.
+4. **Settle success** — step A, one transaction, lock order booking → allocations → intent:
+   - already applied / flagged / refunded → no-op;
+   - amount or currency mismatch → `SUCCEEDED` + `needs_review`, `PaymentNeedsReview` event, no
+     confirmation (operator acts);
+   - booking `HELD` and all its holds still in place → confirm allocations, booking `CONFIRMED`,
+     intent `SUCCEEDED` + `applied` (I2);
+   - booking already paid by another intent → intent `SUCCEEDED`, full `DUPLICATE_PAYMENT` refund;
+   - otherwise (**late payment**: holds released, expired or abandoned) → intent `SUCCEEDED`, go to B.
+5. **Step B** (late payment) — a new transaction that takes the (run, class) advisory lock
+   (inside `holdSeats`) **before** re-locking the booking: re-check the journey is still bookable,
+   re-hold seats for the same journey, confirm (`CONFIRM` or `CONFIRM_LATE`), and mark the intent
+   `applied` in the same transaction.
+6. **Step C** — no seats or no longer bookable: lock booking, full refund `LATE_PAYMENT_NO_INVENTORY`
+   (or `DUPLICATE_PAYMENT` if another payment was applied meanwhile) → `RefundRequested` (I4).
+7. **Settle failure**: lock booking, `CREATED`/`PENDING` → `FAILED`. The booking stays `HELD`; the
+   customer may pay again with a new intent until the hold expires.
+8. **Refunds**: `createRefund` locks the intent and enforces Σ(non-failed refunds) ≤ captured (I5);
+   automatic whole-payment refunds are unique per intent. The refund executor (worker, every 10 s)
+   claims one due refund per transaction (bumping `attempts` and pushing `next_attempt_at` out as a
+   lease/backoff: 30 s doubling to 1 h), calls the provider **between** transactions with the refund
+   id as its idempotency key, then records `SUCCEEDED`. After 8 failed attempts: `FAILED`,
+   `RefundFailed` event, operator alert.
 
 ## 7. Idempotency (client → API)
 
@@ -164,19 +186,22 @@ Outbound idempotency: every provider call carries a stable key derived from our 
 
 ## 9. Failure recovery matrix
 
-| Crash / failure point                     | State left behind                                              | Recovery                                                                                                                                                                                                           |
-| ----------------------------------------- | -------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| During hold tx                            | Nothing (rollback)                                             | Client retries with same key                                                                                                                                                                                       |
-| After hold, user disappears               | Booking `HELD`                                                 | Sweeper → `EXPIRED`, seats released                                                                                                                                                                                |
-| After intent insert, before provider call | Intent `CREATED`, no `provider_ref`                            | Reconciler queries provider by our id; not found → `FAILED`                                                                                                                                                        |
-| Provider charged, webhook lost            | Intent `PENDING`                                               | Reconciler → success path                                                                                                                                                                                          |
-| Webhook delivered twice / concurrently    | Inbox dedupe + `FOR UPDATE` + state guard                      | Second is a no-op                                                                                                                                                                                                  |
-| Payment succeeds after hold expired       | Intent `SUCCEEDED`, booking `EXPIRED`                          | Late-payment path: re-allocate or refund                                                                                                                                                                           |
-| Refund provider call fails                | Refund `PENDING`                                               | Executor retries; eventually `FAILED` + alert                                                                                                                                                                      |
-| Redis lost                                | Cache, rate limits, and relayed-but-unconsumed event jobs gone | Periodic tasks (sweepers, reconcilers) are DB-driven and unaffected; unrelayed events stay in `outbox_events`; replay the window with `pnpm --filter @railway/api events:requeue -- <ISO time>` (consumers dedupe) |
-| Worker down for an hour                   | Holds past expiry still `HELD`                                 | Allocation releases lazily; sweeper catches up on restart                                                                                                                                                          |
-| Outbox relay crashes mid-batch            | Some events published, not marked                              | At-least-once: consumers must be idempotent (dedupe by event id)                                                                                                                                                   |
-| Event handler keeps failing               | BullMQ job in failed set (kept 7 days)                         | Retried with backoff (10 attempts), logged as error; fix and retry the job or requeue the window                                                                                                                   |
+| Crash / failure point                                   | State left behind                                              | Recovery                                                                                                                                                                                                           |
+| ------------------------------------------------------- | -------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| During hold tx                                          | Nothing (rollback)                                             | Client retries with same key                                                                                                                                                                                       |
+| After hold, user disappears                             | Booking `HELD`                                                 | Sweeper → `EXPIRED`, seats released                                                                                                                                                                                |
+| After intent insert, before provider call               | Intent `CREATED`, no `provider_ref`                            | Reconciler queries provider by our id; not found → `FAILED`                                                                                                                                                        |
+| Provider charged, webhook lost                          | Intent `PENDING`                                               | Reconciler → success path                                                                                                                                                                                          |
+| Webhook delivered twice / concurrently                  | Inbox dedupe + `FOR UPDATE` + state guard                      | Second is a no-op                                                                                                                                                                                                  |
+| Payment succeeds after hold expired                     | Intent `SUCCEEDED`, booking `EXPIRED`                          | Late-payment path: re-allocate or refund                                                                                                                                                                           |
+| Refund provider call fails                              | Refund `PENDING`                                               | Executor retries; eventually `FAILED` + alert                                                                                                                                                                      |
+| Crash after capture recorded, before late-path finished | Intent `SUCCEEDED`, not applied, no refund                     | Reconciler picks it up (captured-but-unsettled query) and re-settles                                                                                                                                               |
+| Captured amount differs from intent                     | Intent `SUCCEEDED` + `needs_review`                            | No confirmation; `PaymentNeedsReview` event; operator refunds or applies                                                                                                                                           |
+| Refund fails permanently (8 attempts)                   | Refund `FAILED`                                                | `RefundFailed` event + error log; the intent shows up in the I4 check until an operator resolves it                                                                                                                |
+| Redis lost                                              | Cache, rate limits, and relayed-but-unconsumed event jobs gone | Periodic tasks (sweepers, reconcilers) are DB-driven and unaffected; unrelayed events stay in `outbox_events`; replay the window with `pnpm --filter @railway/api events:requeue -- <ISO time>` (consumers dedupe) |
+| Worker down for an hour                                 | Holds past expiry still `HELD`                                 | Allocation releases lazily; sweeper catches up on restart                                                                                                                                                          |
+| Outbox relay crashes mid-batch                          | Some events published, not marked                              | At-least-once: consumers must be idempotent (dedupe by event id)                                                                                                                                                   |
+| Event handler keeps failing                             | BullMQ job in failed set (kept 7 days)                         | Retried with backoff (10 attempts), logged as error; fix and retry the job or requeue the window                                                                                                                   |
 
 **Rule:** event delivery is a fast path, never the only path. Any reaction whose absence would break
 an invariant (confirming a paid booking, executing a refund, releasing an expired hold) must also

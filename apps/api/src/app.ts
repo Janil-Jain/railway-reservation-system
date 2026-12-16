@@ -15,17 +15,30 @@ import { bookingRoutes } from './modules/booking/index.js';
 import { catalogRoutes } from './modules/catalog/index.js';
 import { registerIdentity } from './modules/identity/index.js';
 import { availableSeats, provisionRunSeats } from './modules/inventory/index.js';
+import {
+  FakePaymentProvider,
+  paymentRoutes,
+  redisStore,
+  type PaymentProvider,
+} from './modules/payments/index.js';
 
 export interface AppDeps {
   config: Config;
   db: Db;
   redis: Redis;
+  /** Defaults to the configured provider; tests inject an in-memory fake. */
+  paymentProvider?: PaymentProvider;
+}
+
+/** The configured payment provider (only the fake exists until a real gateway is integrated). */
+export function createPaymentProvider(config: Config, redis: Redis): PaymentProvider {
+  return new FakePaymentProvider(config.PAYMENT_WEBHOOK_SECRET, redisStore(redis));
 }
 
 const REQUEST_ID = /^[\w-]{1,64}$/;
 
 /** Builds the HTTP app. No listening, no global state: tests call this directly. */
-export async function buildApp({ config, db, redis }: AppDeps) {
+export async function buildApp({ config, db, redis, paymentProvider }: AppDeps) {
   const app = Fastify({
     logger: {
       level: config.LOG_LEVEL,
@@ -78,6 +91,16 @@ export async function buildApp({ config, db, redis }: AppDeps) {
   await app.register(bookingRoutes({ db, holdTtlSeconds: config.SEAT_HOLD_TTL_SECONDS }), {
     prefix: '/v1',
   });
+  await app.register(
+    paymentRoutes({
+      db,
+      provider: paymentProvider ?? createPaymentProvider(config, redis),
+      holdTtlSeconds: config.SEAT_HOLD_TTL_SECONDS,
+      log: app.log,
+      enableFakeCheckout: config.NODE_ENV !== 'production',
+    }),
+    { prefix: '/v1' },
+  );
 
   return app;
 }

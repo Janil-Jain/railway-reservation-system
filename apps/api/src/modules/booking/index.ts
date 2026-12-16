@@ -8,6 +8,14 @@ import { expireHeldBookings } from './service.js';
 
 export { InvalidStateTransitionError } from './domain/booking-state.js';
 export { bookingRoutes, type BookingRouteDeps } from './routes.js';
+export {
+  confirmHeldBooking,
+  lockBookingForPayment,
+  reallocateAndConfirm,
+  type PayableBooking,
+  type ReallocationResult,
+} from './payment-support.js';
+export { BookingNotFoundError } from './errors.js';
 export { expireHeldBookings } from './service.js';
 
 /** Hold-expiry sweeper: drains overdue holds in batches every 15 s. */
