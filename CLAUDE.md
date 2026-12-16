@@ -25,6 +25,7 @@ pnpm --filter @railway/web dev          # web on :5173, proxies /api → :3000
 pnpm check              # format:check + lint + module boundaries + typecheck + all tests — run before every commit
 pnpm --filter @railway/api test -- test/some.test.ts   # one file
 pnpm format             # prettier --write
+pnpm e2e                # Playwright journeys on an isolated stack (own DB railway_e2e, ports 3100/5174)
 ```
 
 Integration tests need the services running. A migrated template DB is built once per run
@@ -40,6 +41,8 @@ Integration tests need the services running. A migrated template DB is built onc
 - `apps/api/src/migrations/`: forward-only; **never edit a committed migration** (a hook blocks it).
 - `apps/api/test/`: integration + concurrency tests; `test/helpers/test-db.ts`.
 - `packages/shared/`: zod contracts and value types shared by api and web.
+- `apps/web/src/`: `features/<area>/` (pages, queries), `lib/` (api client, formatting,
+  `useActionKey`), `ui/`, `styles/app.css` (tokens). `apps/web/e2e/`: Playwright journeys.
 
 ## Platform building blocks (use these, don't reinvent them)
 

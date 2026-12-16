@@ -14,7 +14,10 @@ cp .env.example apps/api/.env
 pnpm services:up                      # or: docker compose -f infra/docker-compose.yml up -d
 pnpm check                            # format, lint, boundaries, typecheck, tests
 pnpm --filter @railway/api dev        # http://localhost:3000/health/ready
+pnpm db:seed                          # demo stations, trains and 60 days of runs
+pnpm --filter @railway/api dev:worker # confirms payments, expires holds, pays refunds
 pnpm --filter @railway/web dev        # http://localhost:5173
+pnpm e2e                              # browser journeys on an isolated stack
 ```
 
 ## Documentation

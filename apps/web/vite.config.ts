@@ -1,11 +1,17 @@
+/// <reference types="vitest/config" />
 import react from '@vitejs/plugin-react';
 import { defineConfig } from 'vite';
+
+// Where /api is forwarded in development and end-to-end tests.
+const apiTarget = process.env.VITE_API_TARGET ?? 'http://localhost:3000';
 
 export default defineConfig({
   plugins: [react()],
   server: {
     port: 5173,
-    // The browser only ever talks to /api; Vite forwards it to Fastify in dev.
-    proxy: { '/api': { target: 'http://localhost:3000', rewrite: (p) => p.replace(/^\/api/, '') } },
+    proxy: { '/api': { target: apiTarget, rewrite: (p) => p.replace(/^\/api/, '') } },
+  },
+  test: {
+    include: ['src/**/*.test.{ts,tsx}'],
   },
 });

@@ -129,15 +129,21 @@ harness, architecture docs, invariants, schema draft, CLAUDE.md + Claude Code co
   departed, ownership, unknown/already-cancelled passengers, concurrent cancellations (different
   passengers / same passenger), resale of a cancelled seat; I4 asserted after each. Mutation-tested.
 
-## 🔜 M8 — Web application
+## ✅ M8 — Web application
 
-- Search → results → class/fare → passenger form → hold with live countdown → pay (fake provider
-  page) → confirmation/PNR → my bookings → cancel.
-- TanStack Query for server state; zod contracts from `@railway/shared`; idempotency keys generated
-  per user action (stable across retries of that action).
-- Playwright E2E for the happy path and the hold-expired path.
+- React 19 + React Router 8 + TanStack Query; zod contracts from `@railway/shared` validate every
+  response. Self-hosted fonts (Barlow Condensed for signage, Atkinson Hyperlegible for text).
+- Search (station-board inputs, timetable with live seats per class) → passenger form → hold with
+  a server-clock countdown (skew learned from the `Date` header) → test gateway → confirmation
+  (polls until the worker settles) → my bookings → per-passenger cancellation with refunds shown.
+- One `Idempotency-Key` per user action, kept across retryable failures, dropped on definite
+  answers; queries retry only retryable errors. Plain-language messages for every error code.
+- Lapsed holds keep re-checking until the sweeper releases them (bug found by E2E, fixed).
+- **Tests:** 7 unit (formatting, error parsing, clock skew); Playwright E2E (`pnpm e2e`) on an
+  isolated stack (own DB, API :3100, worker, Vite :5174): full journey with cancellation,
+  declined-then-retried payment, hold expiry.
 
-## ⬜ M9 — Operations and hardening
+## 🔜 M9 — Operations and hardening
 
 - Notifications module (email via outbox → provider; fake in dev).
 - Admin: train-run cancellation (bulk cancel + full refunds), manual review queue, failed refunds.
