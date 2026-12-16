@@ -26,7 +26,7 @@ import * as repo from './repository.js';
 /** Port implemented by payments: refund part of a booking's applied payment (inside our tx). */
 export type RefundRequester = (
   tx: Tx,
-  input: { bookingId: string; amountMinor: number; reason: 'PASSENGER_CANCELLED' },
+  input: { bookingId: string; amountMinor: number; reason: 'PASSENGER_CANCELLED' | 'RUN_CANCELLED' },
 ) => Promise<void>;
 
 /** Port implemented by payments: refunds of these bookings, for the booking view. */

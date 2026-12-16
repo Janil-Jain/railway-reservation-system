@@ -5,7 +5,9 @@
 export { catalogRoutes, type CatalogDeps } from './routes.js';
 export {
   createStation,
+  cancelRun,
   createTrain,
+  recentlyCancelledRuns,
   resolveJourney,
   scheduleRuns,
   type AvailabilityProvider,

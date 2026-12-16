@@ -251,3 +251,27 @@ export function fareRule(db: DbOrTx, trainId: number, travelClass: TravelClass) 
     )
     .executeTakeFirst();
 }
+
+/** SCHEDULED → CANCELLED, conditionally. Returns false if the run is missing or not scheduled. */
+export async function markRunCancelled(db: DbOrTx, trainRunId: number): Promise<'CANCELLED' | 'MISSING' | 'ALREADY'> {
+  const res = await db
+    .updateTable('trainRuns')
+    .set({ status: 'CANCELLED' })
+    .where('id', '=', trainRunId)
+    .where('status', '=', 'SCHEDULED')
+    .executeTakeFirst();
+  if (res.numUpdatedRows === 1n) return 'CANCELLED';
+  const exists = await db.selectFrom('trainRuns').select('id').where('id', '=', trainRunId).executeTakeFirst();
+  return exists ? 'ALREADY' : 'MISSING';
+}
+
+/** Runs cancelled recently (for the DB-driven backstop that cancels their bookings). */
+export async function findRecentlyCancelledRuns(db: DbOrTx, withinDays: number): Promise<number[]> {
+  const rows = await db
+    .selectFrom('trainRuns')
+    .select('id')
+    .where('status', '=', 'CANCELLED')
+    .where('departsAt', '>', sql<Date>`now() - make_interval(days => ${withinDays})`)
+    .execute();
+  return rows.map((r) => r.id);
+}
