@@ -190,3 +190,21 @@ export async function countFreeSeats(db: DbOrTx, queries: readonly AvailabilityQ
     GROUP BY q.run_id, s.travel_class`.execute(db);
   return rows;
 }
+
+export function findActiveSeats(db: DbOrTx, bookingIds: readonly string[]) {
+  if (bookingIds.length === 0) return Promise.resolve([]);
+  return db
+    .selectFrom('seatAllocations as a')
+    .innerJoin('runSeats as s', 's.id', 'a.runSeatId')
+    .select([
+      'a.bookingId',
+      'a.passengerId',
+      'a.status',
+      's.coachCode',
+      's.seatNumber',
+      's.berthType',
+    ])
+    .where('a.bookingId', 'in', bookingIds)
+    .where('a.status', 'in', ['HELD', 'CONFIRMED'])
+    .execute();
+}

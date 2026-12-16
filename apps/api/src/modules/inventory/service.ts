@@ -1,4 +1,4 @@
-import type { TravelClass } from '@railway/shared';
+import type { BerthType, TravelClass } from '@railway/shared';
 import type { DbOrTx, Tx } from '../../platform/db.js';
 import { translatePgError } from '../../platform/errors.js';
 import { selectSeats, type PassengerRequest } from './domain/seat-selection.js';
@@ -124,4 +124,25 @@ export async function availableSeats(
     if (entry) entry[row.travelClass] = row.free;
   }
   return result;
+}
+
+export interface SeatOfPassenger {
+  bookingId: string;
+  passengerId: string;
+  status: 'HELD' | 'CONFIRMED';
+  coachCode: string;
+  seatNumber: number;
+  berthType: BerthType;
+}
+
+/** Seats currently held or confirmed for these bookings (released allocations are omitted). */
+export async function seatsForBookings(
+  db: DbOrTx,
+  bookingIds: readonly string[],
+): Promise<SeatOfPassenger[]> {
+  const rows = await repo.findActiveSeats(db, bookingIds);
+  return rows.map((r) => ({
+    ...r,
+    status: r.status === 'CONFIRMED' ? 'CONFIRMED' : 'HELD',
+  }));
 }

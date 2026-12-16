@@ -15,6 +15,8 @@ export {
   confirmAllocations,
   holdSeats,
   releaseAllocations,
+  seatsForBookings,
+  type SeatOfPassenger,
   type Availability,
   type HeldSeat,
   type HoldRequest,

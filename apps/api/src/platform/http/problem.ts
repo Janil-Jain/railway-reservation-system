@@ -71,6 +71,7 @@ export function registerProblemHandlers(app: FastifyInstance): void {
       if (error.httpStatus >= 500) req.log.error({ err: error }, error.message);
       const retryAfter = error.details.retryAfterSeconds;
       if (typeof retryAfter === 'number') void reply.header('retry-after', String(retryAfter));
+      // Reserved problem fields always win over error details of the same name.
       return send(reply, req, {
         ...error.details,
         title: TITLES[error.httpStatus] ?? 'Error',

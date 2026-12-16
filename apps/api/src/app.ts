@@ -11,6 +11,7 @@ import type { Config } from './platform/config.js';
 import { pingDb, type Db } from './platform/db.js';
 import { registerProblemHandlers } from './platform/http/problem.js';
 import { createRateLimiter } from './platform/rate-limit.js';
+import { bookingRoutes } from './modules/booking/index.js';
 import { catalogRoutes } from './modules/catalog/index.js';
 import { registerIdentity } from './modules/identity/index.js';
 import { availableSeats, provisionRunSeats } from './modules/inventory/index.js';
@@ -74,6 +75,9 @@ export async function buildApp({ config, db, redis }: AppDeps) {
     catalogRoutes({ db, provisionSeats: provisionRunSeats, availability: availableSeats }),
     { prefix: '/v1' },
   );
+  await app.register(bookingRoutes({ db, holdTtlSeconds: config.SEAT_HOLD_TTL_SECONDS }), {
+    prefix: '/v1',
+  });
 
   return app;
 }

@@ -5,6 +5,7 @@
 import { pino } from 'pino';
 import { loadConfig } from './platform/config.js';
 import { createDb } from './platform/db.js';
+import { bookingTasks } from './modules/booking/index.js';
 import { identityTasks } from './modules/identity/index.js';
 import { startWorker } from './worker/runtime.js';
 
@@ -16,7 +17,7 @@ const worker = startWorker({
   redis: { url: config.REDIS_URL, maxRetriesPerRequest: null },
   log,
   handlers: [],
-  tasks: [...identityTasks(db)],
+  tasks: [...identityTasks(db), ...bookingTasks(db)],
 });
 log.info('worker started');
 

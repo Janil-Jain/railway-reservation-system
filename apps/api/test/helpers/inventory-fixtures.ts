@@ -1,5 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import type { BerthType } from '@railway/shared';
+import { sql } from 'kysely';
+import type { Db } from '../../src/platform/db.js';
 import { signUp } from './auth.js';
 import { overnightTrain, scheduleRuns, seedOvernightTrain } from './catalog-fixtures.js';
 import type { createTestApp } from './test-app.js';
@@ -39,3 +41,34 @@ export async function tinyRun(
 
 export const passengers = (n: number) =>
   Array.from({ length: n }, () => ({ passengerId: randomUUID() }));
+
+/**
+ * Inserts a minimal booking (and its user and passengers) with the given ids so inventory-level
+ * tests can hold seats without going through the booking module. Idempotent per bookingId.
+ */
+export async function stubBooking(
+  db: Db,
+  input: { bookingId: string; trainRunId: number; passengerIds: readonly string[] },
+): Promise<void> {
+  await sql`
+    WITH u AS (
+      INSERT INTO users (email, password_hash, full_name)
+      VALUES (${`stub-${input.bookingId}@example.com`}, 'x', 'Stub')
+      ON CONFLICT (email) DO UPDATE SET full_name = EXCLUDED.full_name
+      RETURNING id
+    )
+    INSERT INTO bookings (id, pnr, user_id, train_run_id, travel_class, from_stop_seq, to_stop_seq,
+                          train_number, from_station, to_station, boarding_at, status,
+                          hold_expires_at, total_minor)
+    SELECT ${input.bookingId}::uuid, (1000000000 + floor(random() * 8999999999))::bigint::text,
+           u.id, ${input.trainRunId}, '3A', 1, 3, '00000', 'AAA', 'CCC', now(), 'HELD',
+           now() + interval '10 minutes', 0
+    FROM u
+    ON CONFLICT (id) DO NOTHING`.execute(db);
+  for (const [i, id] of input.passengerIds.entries()) {
+    await sql`
+      INSERT INTO booking_passengers (id, booking_id, seq, full_name, age, gender, fare_minor)
+      VALUES (${id}::uuid, ${input.bookingId}::uuid, ${i + 1}, 'P', 30, 'X', 0)
+      ON CONFLICT (id) DO NOTHING`.execute(db);
+  }
+}

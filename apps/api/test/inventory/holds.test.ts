@@ -12,7 +12,7 @@ import {
 import { createDb } from '../../src/platform/db.js';
 import { ConcurrencyConflictError } from '../../src/platform/errors.js';
 import { withTransaction } from '../../src/platform/tx.js';
-import { passengers, tinyRun } from '../helpers/inventory-fixtures.js';
+import { passengers, stubBooking, tinyRun } from '../helpers/inventory-fixtures.js';
 import { createTestApp } from '../helpers/test-app.js';
 import type { TestDb } from '../helpers/test-db.js';
 
@@ -42,7 +42,24 @@ describe('inventory: holds, segments, confirmation (real Postgres)', () => {
     holdTtlSeconds: TTL,
     ...over,
   });
-  const hold = (r: HoldRequest, db = t.db) => withTransaction(db, (tx) => holdSeats(tx, r));
+  const hold = async (r: HoldRequest, db = t.db) => {
+    await stubBooking(t.db, {
+      bookingId: r.bookingId,
+      trainRunId: r.trainRunId,
+      passengerIds: r.passengers.map((p) => p.passengerId),
+    });
+    return withTransaction(db, (tx) => holdSeats(tx, r));
+  };
+  /** A booking + one passenger that raw-SQL "rogue" writers can attach allocations to. */
+  const stub = async (runId: number) => {
+    const ids = { bookingId: randomUUID(), passengerId: randomUUID() };
+    await stubBooking(t.db, {
+      bookingId: ids.bookingId,
+      trainRunId: runId,
+      passengerIds: [ids.passengerId],
+    });
+    return ids;
+  };
   const activeRows = async (runId: number) =>
     (
       await sql<{ runSeatId: number; segment: string; status: string }>`
@@ -107,11 +124,12 @@ describe('inventory: holds, segments, confirmation (real Postgres)', () => {
   it('rejects an overlapping active allocation at the database level even without the lock', async () => {
     const runId = await tinyRun(t, 1);
     await hold(request(runId));
+    const rogue = await stub(runId);
     const err = await sql`
       INSERT INTO seat_allocations
         (train_run_id, run_seat_id, travel_class, segment, booking_id, passenger_id, status, expires_at)
-      SELECT train_run_id, run_seat_id, travel_class, int4range(2, 3), gen_random_uuid(),
-             gen_random_uuid(), 'CONFIRMED', NULL
+      SELECT train_run_id, run_seat_id, travel_class, int4range(2, 3), ${rogue.bookingId}::uuid,
+             ${rogue.passengerId}::uuid, 'CONFIRMED', NULL
       FROM seat_allocations WHERE train_run_id = ${runId}`
       .execute(t.db)
       .catch((e: unknown) => e);
@@ -120,13 +138,14 @@ describe('inventory: holds, segments, confirmation (real Postgres)', () => {
 
   it('maps a constraint conflict from a lock-bypassing writer to SeatsUnavailable, not a 500', async () => {
     const runId = await tinyRun(t, 1);
+    const ids = await stub(runId);
     let commitRogue!: () => void;
     // A writer that ignores the allocation lock grabs the only seat but has not committed yet.
     const rogue = withTransaction(wide, async (tx) => {
       await sql`
         INSERT INTO seat_allocations
           (train_run_id, run_seat_id, travel_class, segment, booking_id, passenger_id, status)
-        SELECT ${runId}, id, '3A', int4range(1, 3), gen_random_uuid(), gen_random_uuid(), 'CONFIRMED'
+        SELECT ${runId}, id, '3A', int4range(1, 3), ${ids.bookingId}::uuid, ${ids.passengerId}::uuid, 'CONFIRMED'
         FROM run_seats WHERE train_run_id = ${runId}`.execute(tx);
       await new Promise<void>((r) => (commitRogue = r));
     });
@@ -291,14 +310,23 @@ describe('inventory: holds, segments, confirmation (real Postgres)', () => {
   it('fails fast with a retryable conflict when the allocation lock is held too long', async () => {
     const runId = await tinyRun(t, 3);
     let release!: () => void;
+    const blockerReq = request(runId);
+    const waiterReq = request(runId);
+    for (const r of [blockerReq, waiterReq]) {
+      await stubBooking(t.db, {
+        bookingId: r.bookingId,
+        trainRunId: runId,
+        passengerIds: r.passengers.map((p) => p.passengerId),
+      });
+    }
     const blocker = withTransaction(wide, async (tx) => {
-      await holdSeats(tx, request(runId));
+      await holdSeats(tx, blockerReq);
       await new Promise<void>((r) => (release = r));
     });
     await new Promise((r) => setTimeout(r, 100));
     const waiter = withTransaction(wide, async (tx) => {
       await sql`SET LOCAL lock_timeout = '200ms'`.execute(tx);
-      return holdSeats(tx, request(runId));
+      return holdSeats(tx, waiterReq);
     });
     await expect(waiter).rejects.toBeInstanceOf(ConcurrencyConflictError);
     release();

@@ -131,14 +131,18 @@ describe('search availability', () => {
       const admin = await signUp(t.app, t.db, { admin: true });
       await seedOvernightTrain(t.app, admin);
       const [run] = await scheduleRuns(t.app, admin, '12951', '2027-01-04', '2027-01-04');
+      const { stubBooking } = await import('../helpers/inventory-fixtures.js');
+      const bookingId = crypto.randomUUID();
+      const pax = [crypto.randomUUID(), crypto.randomUUID()];
+      await stubBooking(t.db, { bookingId, trainRunId: run!.trainRunId, passengerIds: pax });
       await withTransaction(t.db, (tx) =>
         holdSeats(tx, {
           trainRunId: run!.trainRunId,
           travelClass: 'SL',
           fromStopSeq: 1,
           toStopSeq: 2, // AAA → BBB only
-          bookingId: crypto.randomUUID(),
-          passengers: [{ passengerId: crypto.randomUUID() }, { passengerId: crypto.randomUUID() }],
+          bookingId,
+          passengers: pax.map((passengerId) => ({ passengerId })),
           holdTtlSeconds: 600,
         }),
       );

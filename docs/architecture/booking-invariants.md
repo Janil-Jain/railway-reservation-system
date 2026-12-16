@@ -82,6 +82,10 @@ while Postgres still commits. Correctness must live where the data lives.
 
 ### Lock ordering (prevents deadlocks)
 
+Exception by construction: `createBooking` inserts the new booking row _before_ `holdSeats` takes
+the advisory lock (allocations reference the booking). An uncommitted new row is invisible to
+other transactions, so nobody can wait on it and no cycle can form.
+
 Always acquire in this order, and skip what you don't need:
 
 ```
@@ -96,10 +100,13 @@ piling up.
 
 - Hold TTL default 10 minutes (`SEAT_HOLD_TTL_SECONDS`). `bookings.hold_expires_at` mirrors the
   allocations' `expires_at`, so the UI can show a countdown.
-- Expiry is **state-driven, not timer-driven**. The worker's sweeper runs every ~15s:
-  `SELECT id FROM bookings WHERE status='HELD' AND hold_expires_at <= now() ORDER BY hold_expires_at LIMIT 100 FOR UPDATE SKIP LOCKED`,
-  then per booking: release its allocations, set `EXPIRED`, emit `BookingExpired`. Idempotent;
-  several sweepers can run concurrently.
+- Expiry is **state-driven, not timer-driven**. The worker's sweeper (`booking-hold-expiry`,
+  every 15 s) repeatedly runs a transaction that locks **one** overdue booking
+  (`… WHERE status='HELD' AND hold_expires_at <= now() ORDER BY hold_expires_at LIMIT 1 FOR UPDATE SKIP LOCKED`),
+  moves it to `EXPIRED`, releases its allocations and emits `BookingExpired`. One booking per
+  transaction is deliberate: a transaction holding several bookings' allocation rows could
+  deadlock with an allocator lazily releasing the same rows in id order. Idempotent; many
+  sweepers can run concurrently.
 - A BullMQ delayed job at exact expiry may be added as an optimisation. The sweeper remains the
   guarantee, and losing Redis loses nothing.
 - Allocation (step 2 above) also releases expired holds lazily, so availability never waits for

@@ -81,17 +81,24 @@ harness, architecture docs, invariants, schema draft, CLAUDE.md + Claude Code co
   expiry, confirm-vs-lazy-release race, multi-passenger release-vs-confirm consistency, release,
   fail-fast lock timeout. Every critical line was mutation-tested.
 
-## 🔜 M5 — Booking
+## ✅ M5 — Booking
 
-- `bookings`, `booking_passengers`, `booking_events` migrations.
-- `POST /v1/bookings` (idempotent): resolve journey → hold → booking `HELD` with PNR → outbox.
-- `GET /v1/bookings/:pnr`, `GET /v1/me/bookings`, `POST /v1/bookings/:id/abandon`.
-- State machine as a pure transition table; `booking_events` audit on every transition.
-- Hold-expiry sweeper (`FOR UPDATE SKIP LOCKED`).
-- **Exit tests:** state machine table test; sweeper idempotency and concurrency; abandon releases
-  seats.
+- `bookings` (PNR, journey/fare snapshots, version), `booking_passengers`, `booking_events`;
+  allocations now reference real bookings and passengers (FKs).
+- `POST /v1/bookings` (idempotent): resolve journey → booking window check → HELD booking with a
+  CSPRNG PNR (collision-safe via `ON CONFLICT DO NOTHING`) → passengers → `holdSeats` → audit row →
+  `BookingHeld` outbox event, all in one transaction. Booking and seat holds share one expiry instant.
+- `GET /v1/bookings/:pnr` (owner or admin; others get 404), `GET /v1/me/bookings`,
+  `POST /v1/bookings/:id/abandon` (idempotent; seats freed at once). ETag = booking version.
+- Pure, exhaustive state machine (`nextStatus`) + `applyCommand` (conditional UPDATE + event +
+  outbox) used by every transition, including M6/M7 ones already in the table.
+- Hold-expiry sweeper: one booking per transaction, `SKIP LOCKED`; DB CHECK makes a hold expiry
+  exist if and only if the booking is HELD.
+- **Tests:** 12 unit (state machine, PNR); 22 integration incl. HTTP race for the last K seats,
+  rollback + key release on `SEATS_UNAVAILABLE`, ownership, concurrent sweepers, sweeper vs
+  abandon, sweepers vs new bookings releasing the same holds.
 
-## ⬜ M6 — Payments and reconciliation
+## 🔜 M6 — Payments and reconciliation
 
 - `PaymentProvider` port + `FakePaymentProvider` (configurable success/failure/delay/lost-webhook).
 - Intents, provider call outside tx, signed webhook endpoint → inbox → worker processor.

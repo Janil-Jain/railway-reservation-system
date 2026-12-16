@@ -19,6 +19,8 @@ export async function sendIdempotent(
   reply: FastifyReply,
   owner: string,
   handler: (tx: Tx) => Promise<StoredResponse>,
+  /** Headers derived from the response body, e.g. an ETag; applied to replays too. */
+  headersFor?: (body: unknown) => Record<string, string>,
 ): Promise<FastifyReply> {
   const parsed = KeySchema.safeParse(req.headers['idempotency-key']);
   if (!parsed.success) throw new IdempotencyKeyRequiredError();
@@ -34,6 +36,7 @@ export async function sendIdempotent(
     },
     handler,
   );
+  if (headersFor && result.statusCode < 300) void reply.headers(headersFor(result.body));
   return reply
     .code(result.statusCode)
     .header('idempotent-replayed', String(result.replayed))

@@ -55,8 +55,11 @@ Integration tests need the services running. A migrated template DB is built onc
 - jsonb parameters: always `jsonb(value)` from `platform/db.ts`.
 - Auth: guard routes with `preHandler: requireUser` / `requireAdmin` and read `currentUser(req)`
   (from `modules/identity/index.ts`). Rate limits: `createRateLimiter` (`platform/rate-limit.ts`).
-- Test fixtures: `test/helpers/auth.ts` (`signUp`, admin option) and
-  `test/helpers/catalog-fixtures.ts` (`seedOvernightTrain`, `scheduleRuns`).
+- Test fixtures: `test/helpers/auth.ts` (`signUp`, admin option),
+  `test/helpers/catalog-fixtures.ts` (`seedOvernightTrain`, `scheduleRuns`),
+  `test/helpers/inventory-fixtures.ts` (`tinyRun`, `stubBooking`),
+  `test/helpers/booking-fixtures.ts` (`bookingRequest`, `createHeldBooking`).
+- Booking transitions: always `applyCommand(tx, lockedBooking, command, actor)` (booking module).
 - Module tables: declare them in the module's `schema.ts` via `declare module '../../platform/db.js'`.
 
 ## Hard rules
